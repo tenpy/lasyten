@@ -77,6 +77,7 @@ Dense NumPy reference (``--numpy-ref``):
 Block backends / aliases (via ``lasyten.get_backend``):
 
 * ``numpy`` / ``cpu`` — NumPy on CPU
+* ``eigen`` — Eigen/LAPACK on CPU (pair with ``--devices cpu``)
 * ``torch`` — PyTorch (pass ``--devices cpu``, ``cuda:0``, or ``mps:0``)
 * ``gpu`` — Torch with default CUDA device (pair with ``--devices cuda:0``)
 * ``apple_silicon`` — Torch MPS (pair with ``--devices mps:0``)
@@ -93,7 +94,7 @@ Flag                          Meaning
 ``--ops``                     ``tdot``, ``svd``, ``eigh``, ``combine_legs``, ``split_legs``
 ``--cases``                   ``nosym``, ``u1``, ``su2``
 ``--symmetry-backends``       ``no_symmetry``, ``abelian``, ``fusion_tree``
-``--block-backends``          ``numpy``, ``torch``, ``cpu``, ``gpu``, ``apple_silicon``
+``--block-backends``          ``numpy``, ``torch``, ``eigen``, ``cpu``, ``gpu``, ``apple_silicon``
 ``--devices``                 e.g. ``cpu``, ``cuda:0``, ``mps:0``
 ``--dims``                    Target leg dimensions (actual dim may differ for charged cases)
 ``--dtype``                   ``float64`` (default), ``float32``, ``complex64``, ``complex128``

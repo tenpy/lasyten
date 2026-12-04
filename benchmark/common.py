@@ -15,7 +15,7 @@ import lasyten as lasy
 
 # Known string names accepted by ``lasyten.get_backend``.
 SYMMETRY_BACKENDS = ('no_symmetry', 'abelian', 'fusion_tree')
-BLOCK_BACKENDS = ('numpy', 'torch', 'cpu', 'gpu', 'apple_silicon')
+BLOCK_BACKENDS = ('numpy', 'torch', 'eigen', 'cpu', 'gpu', 'apple_silicon')
 DTYPE_MAP = {
     'float32': lasy.float32,
     'float64': lasy.float64,
@@ -261,6 +261,8 @@ def device_compatible(block_backend: str, device: str) -> bool:
     if block_backend == 'apple_silicon':
         return device.startswith('mps')
     if bb == 'numpy':
+        return device in ('cpu', 'cpu:0')
+    if bb == 'eigen':
         return device in ('cpu', 'cpu:0')
     if bb == 'torch':
         return device.startswith('cpu') or device.startswith('cuda') or device.startswith('mps')
