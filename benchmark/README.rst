@@ -118,12 +118,23 @@ JSON layout::
         "lasyten_commit_id": "...",
         "hostname": "...",
         "started_at": "YYYY-MM-DDTHH:MM",
+        "environment": { "kind": "micromamba", "name": "dev", "prefix": "..." },
         "compile": { "cmake_build_type": "Debug", "...": "..." },
         "max_ram_bytes": 5368709120,
         "..."
       },
       "results": [ { "op": "tdot", "impl": "lasyten", "...": "..." }, ... ]
     }
+
+``environment.kind`` is ``venv``, ``micromamba``, ``mamba``, or ``conda`` when the
+interpreter prefix is one of those, and ``null`` otherwise (for example system
+Python). The name is ``CONDA_DEFAULT_ENV`` when that prefix is active, otherwise
+the directory under ``envs/``. Conda-family detection uses ``conda-meta`` on
+``sys.prefix``, so it still works when that env's Python is invoked by path.
+``micromamba`` / ``mamba`` / ``conda`` is chosen from the prefix path, then the
+active ``CONDA_EXE`` or ``MAMBA_EXE``, then the latest ``# cmd:`` line in
+``conda-meta/history``. ``MAMBA_EXE`` alone does not mark an environment: the
+micromamba shell hook sets it even for system Python.
 
 Each result row includes ``impl`` (``lasyten`` or ``numpy``), ``mean`` / ``median`` /
 ``min`` / ``stdev`` wall times, plus ``actual_dim``, ``num_blocks``, and backend metadata.

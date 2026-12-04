@@ -445,6 +445,136 @@ def collect_compile_info() -> dict[str, Any]:
     return info
 
 
+def _same_path(left: str | Path, right: str | Path) -> bool:
+    try:
+        return Path(left).resolve() == Path(right).resolve()
+    except OSError:
+        return Path(left) == Path(right)
+
+
+def _tool_from_executable(exe: str) -> str | None:
+    """Map a conda-family executable path to ``micromamba``, ``mamba``, or ``conda``."""
+    name = Path(exe).name.lower()
+    if name.endswith('.exe'):
+        name = name[:-4]
+    if name == 'micromamba':
+        return 'micromamba'
+    if name == 'mamba':
+        return 'mamba'
+    if name == 'conda':
+        return 'conda'
+    return None
+
+
+def _tool_from_prefix_path(prefix: Path) -> str | None:
+    """Infer the env manager from well-known install-root directory names."""
+    parts = {part.lower() for part in prefix.parts}
+    if 'micromamba' in parts:
+        return 'micromamba'
+    if parts & {'mambaforge', 'miniforge', 'miniforge3'}:
+        return 'mamba'
+    if parts & {'anaconda', 'anaconda3', 'miniconda', 'miniconda3'}:
+        return 'conda'
+    return None
+
+
+def _tool_from_conda_history(history: Path) -> str | None:
+    """Use the latest ``# cmd:`` line in ``conda-meta/history`` that names a known tool."""
+    try:
+        lines = history.read_text(encoding='utf-8', errors='replace').splitlines()
+    except OSError:
+        return None
+    found: str | None = None
+    for line in lines:
+        if not line.startswith('# cmd:'):
+            continue
+        rest = line[len('# cmd:') :].strip()
+        if not rest:
+            continue
+        if rest[0] in {'"', "'"}:
+            quote = rest[0]
+            end = rest.find(quote, 1)
+            token = rest[1:end] if end > 1 else rest.strip(quote)
+        else:
+            token = rest.split(None, 1)[0]
+        tool = _tool_from_executable(token)
+        if tool:
+            found = tool
+    return found
+
+
+def _active_conda_tool(prefix: Path) -> str | None:
+    """Tool that activated this prefix, when ``CONDA_PREFIX`` matches it.
+
+    ``MAMBA_EXE`` is set by the micromamba shell hook even outside an env, so it
+    counts only together with a matching ``CONDA_PREFIX``.
+    """
+    import os
+
+    conda_prefix = os.environ.get('CONDA_PREFIX')
+    if not conda_prefix or not _same_path(conda_prefix, prefix):
+        return None
+    for key in ('CONDA_EXE', 'MAMBA_EXE'):
+        exe = os.environ.get(key)
+        if not exe:
+            continue
+        tool = _tool_from_executable(exe)
+        if tool:
+            return tool
+    return None
+
+
+def _conda_env_name(prefix: Path) -> str:
+    import os
+
+    conda_prefix = os.environ.get('CONDA_PREFIX')
+    if conda_prefix and _same_path(conda_prefix, prefix):
+        name = os.environ.get('CONDA_DEFAULT_ENV')
+        if name:
+            return name
+    if prefix.parent.name == 'envs':
+        return prefix.name
+    if (prefix / 'condabin').is_dir() or (prefix / 'pkgs').is_dir() or (prefix / 'envs').is_dir():
+        return 'base'
+    return prefix.name
+
+
+def collect_environment_info() -> dict[str, Any]:
+    """Identify the interpreter's venv or conda-family environment.
+
+    ``kind`` is ``venv``, ``micromamba``, ``mamba``, ``conda``, or ``None`` when
+    the interpreter is not inside one of those environments. A conda-family env
+    is recognized from ``conda-meta`` on ``sys.prefix`` (so a direct path to that
+    env's Python counts). The manager is taken from the prefix path, then from
+    the active ``CONDA_EXE`` / ``MAMBA_EXE`` when ``CONDA_PREFIX`` matches, then
+    from ``conda-meta/history``.
+    """
+    import sys
+
+    prefix = Path(sys.prefix).resolve()
+    base = Path(sys.base_prefix).resolve()
+    info: dict[str, Any] = {
+        'kind': None,
+        'name': None,
+        'prefix': str(prefix),
+    }
+    if (prefix / 'conda-meta').is_dir():
+        info['kind'] = (
+            _tool_from_prefix_path(prefix)
+            or _active_conda_tool(prefix)
+            or _tool_from_conda_history(prefix / 'conda-meta' / 'history')
+            or 'conda'
+        )
+        info['name'] = _conda_env_name(prefix)
+        return info
+    # Stdlib venv, virtualenv, and uv all write ``pyvenv.cfg``. Conda-family
+    # prefixes are handled above and are not labeled as venvs.
+    if prefix != base and (prefix / 'pyvenv.cfg').is_file():
+        info['kind'] = 'venv'
+        info['name'] = prefix.name
+    return info
+
+
 def collect_run_metadata(*, cli_args: dict[str, Any] | None = None) -> dict[str, Any]:
     """Gather host / version / compile metadata at the start of a benchmark run."""
     import platform
@@ -470,6 +600,7 @@ def collect_run_metadata(*, cli_args: dict[str, Any] | None = None) -> dict[str,
         'numpy_version': numpy.__version__,
         'torch_version': torch_version,
         'platform': platform.platform(),
+        'environment': collect_environment_info(),
         'compile': collect_compile_info(),
         'cli': cli_args,
     }

@@ -254,6 +254,11 @@ def main(argv: list[str] | None = None) -> int:
         f'(commit {metadata.get("lasyten_commit_id")}) '
         f'on {metadata.get("hostname")} at {metadata.get("started_at")}'
     )
+    env = metadata.get('environment') or {}
+    if env.get('kind'):
+        name = env.get('name')
+        where = f'{env["kind"]} {name}' if name else str(env['kind'])
+        print(f'env: {where} ({env.get("prefix")})')
     compile_info = metadata.get('compile') or {}
     if compile_info.get('cmake_build_type'):
         print(
