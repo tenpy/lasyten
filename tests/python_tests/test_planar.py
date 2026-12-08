@@ -947,7 +947,8 @@ def test_PlanarDiagram(symmetry, np_random):
     res = density_matrix_mixing_left(Lp=Lp, Lp_hc=Lp.hc, W=W, W_hc=W.hc, mixL=mixL, theta=theta, theta_hc=theta.hc)
     res.test_sanity()
     assert res.labels == ['vL', 'p', 'p*', 'vL*'], 'if cyclical need to redesign test. otherwise wrong!'
-    assert res.num_codomain_legs == 4, 'if this fails, just need to redesign tests'
+    # the codomain/domain split of the result depends on the contraction order (here: greedy)
+    assert res.num_codomain_legs == 2, 'if this fails, just need to redesign tests'
 
     # ===========================================
     # compare to manual contraction, using planar routines

@@ -1,0 +1,7 @@
+* ``PlanarDiagram`` determines the contraction order with a greedy search by default (``order='greedy'``,
+  also the default of ``add_tensor`` and ``remove_tensor``), instead of following the order of the
+  ``definition``.
+* New argument and attribute ``dim_sizes`` of ``PlanarDiagram``, ``add_tensor``, ``remove_tensor`` and
+  ``optimize_order``: typical numeric sizes of the dimension symbols in ``dims``, used to choose the greedy order.
+* ``PlanarLinearOperator.matvec`` returns its result with the same legs in the codomain and domain as the
+  input vector, independent of the contraction order.

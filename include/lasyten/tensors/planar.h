@@ -225,10 +225,10 @@ class ContractionTree
 /// by using `evaluate` or directly calling the planar diagram instance with the
 /// corresponding tensors as argument. The result is only specified up to cyclic leg permutations.
 ///
-/// In general, optimizing the contraction order of the tensors is expensive and should be done
-/// once during development and then hard-coded. Alternatively, a greedy optimization can be run
-/// during the instantiation. The intended use case is to create instances of planar diagrams on
-/// module level, such that the instantiation happens at import time.
+/// The contraction order is determined during the instantiation, by default with the cheap greedy
+/// search described for `order`. The intended use case is to create instances of planar diagrams
+/// on module level, such that the instantiation happens at import time. For full control, e.g. in
+/// performance-critical code, hard-code the order.
 ///
 /// It is possible to use a planar diagram for creating a new one by adding or removing a tensor,
 /// see `add_tensor` and `remove_tensor`, respectively.
@@ -259,15 +259,29 @@ class ContractionTree
 /// indicating that the legs with ``labels`` have a dimension represented by the symbol ``dim``. If
 /// given, *all* labels in the diagram should be assigned to a symbol. Legs with the same label
 /// must have the same dimension.
-/// @param order Specifies the contraction order, or how to determine it. If ``'greedy'`` (default)
-/// or ``'optimal'``, it is optimized via `optimize_order`. If ``'definition'``, it is taken from
-/// the order of the `definition`, with minimal extra optimizations (always do traces first and
-/// when contracting two tensors, contract all shared legs at once). If a single string, expect a
-/// comma separated list of instructions ``'{tensorA} @ {tensorB}'`` which indicate the order of
-/// pairwise contractions. If nested tuples of strings, interpret those strings as tensor names,
-/// and interpret the bracketing as the order of pairwise contractions, contracting innermost
-/// tuples first. The same format as the attribute `order` (``ContractionTree``) is accepted as
-/// well.
+/// @param order Specifies the contraction order, or how to determine it. If ``'greedy'``
+/// (default), a greedy search is run, see below. ``'optimal'`` is not supported yet. If
+/// ``'definition'``, it is taken from the order of the `definition`, with minimal extra
+/// optimizations (always do traces first and when contracting two tensors, contract all shared
+/// legs at once). If a single string, expect a comma separated list of instructions ``'{tensorA} @
+/// {tensorB}'`` which indicate the order of pairwise contractions. If nested tuples of strings,
+/// interpret those strings as tensor names, and interpret the bracketing as the order of pairwise
+/// contractions, contracting innermost tuples first. The same format as the attribute `order`
+/// (``ContractionTree``) is accepted as well.
+///
+/// The greedy search does traces first. It then repeatedly contracts two tensors that share
+/// legs (all shared legs at once, only if the contraction is planar), choosing the pair whose
+/// result is smallest relative to the two tensors that are contracted. Ties are broken by the
+/// cost of the contraction and then by the position in the `definition`. The order of the
+/// `definition` is kept unless the greedy order is strictly cheaper. Costs are dense flop counts
+/// computed from `dims`. They are compared using `dim_sizes` or, if not given, as if all
+/// dimensions were equal and large.
+/// @param dim_sizes A typical numeric size for each dimension symbol used in `dims`, e.g.
+/// ``dict(chi=256, d=2, w=5)``. Only used to choose the contraction order via ``'greedy'``;
+/// `contraction_cost` is still given in terms of the symbols. Needs a size for every symbol in
+/// `dims` (legs without `dims` have the symbol ``'?'``) if given; additional symbols are ignored.
+/// Recommended if the dimensions differ a lot, e.g. ``chi >> d, w``. Inherited by diagrams created
+/// with `add_tensor` or `remove_tensor`.
 /// @param allow_multiple_charged_tensors Retained for API compatibility. Multiple
 /// `ChargedTensor` placeholders with public-only labels are always allowed at verify time.
 ///
@@ -288,6 +302,9 @@ class ContractionTree
 ///     The open legs of the planar diagram, up to cyclical permutation.
 ///     This is such that the result of `evaluate` has these leg labels (up to cycl. perm.).
 ///     Hidden legs are not included.
+/// dim_sizes : {str: float}
+///     The numeric sizes per dimension symbol used to choose the contraction order.
+///     Empty if not given.
 /// allow_multiple_charged_tensors : bool
 ///     Retained for API compatibility; no longer restricts diagram construction.
 ///
@@ -390,7 +407,7 @@ class PlanarDiagram
     [[nodiscard]] PlanarDiagram add_tensor(
       TensorPlaceholderMap extra_tensors,
       std::vector<DiagramInstruction> extra_definition,
-      std::string const& order = "definition",
+      std::string const& order = "greedy",
       std::optional<std::map<std::string, float64>> dim_sizes = std::nullopt) const;
 
     /// Do the contractions defined by the planar diagram for given concrete `tensors`.
@@ -406,11 +423,16 @@ class PlanarDiagram
     [[nodiscard]] TensorPlaceholder evaluate(
       std::map<std::string, TensorPlaceholder> tensors) const;
 
-    /// Find the optimal contraction order for the given planar diagram.
+    /// Find a good contraction order for the given planar diagram.
+    ///
+    /// @param strategy ``'greedy'``, see the parameter `order` of `PlanarDiagram`. ``'optimal'``
+    /// is not supported yet.
+    /// @param dim_sizes Same as the parameter to `PlanarDiagram`. If not given, the `dim_sizes` of
+    /// this diagram are used.
     ///
     /// TODO make it easy to print what you need to hard-code.
-    /// TODO allow relations like ``d < w < chi``, or ``d^2 < chi`` to simplify the polynomials.
-    /// TODO support cost as polynomials or with concrete numbers
+    /// TODO allow relations like ``d < w < chi``, or ``d^2 < chi`` to simplify the polynomials,
+    ///      see https://github.com/tenpy/lasyten/issues/168.
     [[nodiscard]] ContractionTree optimize_order(
       std::string const& strategy,
       std::optional<std::map<std::string, float64>> dim_sizes = std::nullopt) const;
@@ -489,10 +511,10 @@ class PlanarDiagram
 
 /// Base class for `LinearOperator`\ s defined in terms of `PlanarDiagram`\ s.
 ///
-/// @warning Instantiating a `PlanarDiagram` may be expensive if the order is optimized.
-///     Make sure to either hard-code the order, or make the planar diagram instance as early as
-///     possible, e.g., as a *class* variable of the parent class instead of during its
-///     construction.
+/// @warning Instantiating a `PlanarDiagram` runs the greedy search for the contraction order,
+///     which is cheap for small diagrams. Make sure to either hard-code the order, or make the
+///     planar diagram instance as early as possible, e.g., as a *class* variable of the parent
+///     class instead of during its construction.
 ///
 /// @param op_diagram The diagram that defines the operator (without acting on a vector).
 /// @param matvec_diagram The diagram that defines the action of the operator on a vector. Must

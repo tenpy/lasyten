@@ -57,10 +57,10 @@ class PlanarLinearOperator(_PlanarLinearOperator):
     r"""Base class for :class:`LinearOperator`\ s defined in terms of :class:`PlanarDiagram`\ s.
 
     .. warning ::
-        Instantiating a :class:`PlanarDiagram` may be expensive if the order is optimized.
-        Make sure to either hard-code the order, or make the planar diagram instance as early as
-        possible, e.g., as a *class* variable of the parent class instead of during its
-        ``__init__``.
+        Instantiating a :class:`PlanarDiagram` runs the greedy search for the contraction order,
+        which is cheap for small diagrams. Make sure to either hard-code the order, or make the
+        planar diagram instance as early as possible, e.g., as a *class* variable of the parent
+        class instead of during its ``__init__``.
 
     Parameters
     ----------

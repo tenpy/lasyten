@@ -602,7 +602,7 @@ bind_tensors_planar(nb::module_& m)
            nb::arg("tensors"),
            nb::arg("definition"),
            nb::arg("dims").none() = nb::none(),
-           nb::arg("order") = "definition",
+           nb::arg("order") = "greedy",
            nb::arg("allow_multiple_charged_tensors") = false,
            nb::arg("dim_sizes").none() = nb::none())
       .def_prop_rw(
@@ -649,7 +649,7 @@ bind_tensors_planar(nb::module_& m)
         nb::arg("tensor"),
         nb::arg("extra_definition"),
         nb::arg("extra_dims").none() = nb::none(),
-        nb::arg("order") = "definition",
+        nb::arg("order") = "greedy",
         nb::arg("dim_sizes").none() = nb::none(),
         DOC(lasyten, PlanarDiagram, add_tensor))
       .def(
