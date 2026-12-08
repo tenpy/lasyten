@@ -500,6 +500,9 @@ class PlanarDiagram
 /// @param op_tensors The concrete tensors that define the operator, see `op_diagram`.
 /// @param vec_name The name of the "vector", i.e., the tensor that the linear operator acts on in
 /// the `matvec_diagram`.
+///
+/// `matvec` returns its result with the same leg labels, codomain and domain as the input vector
+/// (if the result has the same labels as the vector).
 class PlanarLinearOperator : public LinearOperator
 {
   public:

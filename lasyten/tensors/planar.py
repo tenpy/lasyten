@@ -76,6 +76,11 @@ class PlanarLinearOperator(_PlanarLinearOperator):
         The name of the "vector", i.e., the tensor that the linear operator acts on in the
         `matvec_diagram`.
 
+    Notes
+    -----
+    :meth:`matvec` returns its result with the same leg labels, codomain and domain as the input
+    vector (if the result has the same labels as the vector).
+
     """
 
     def __init__(self, op_diagram, matvec_diagram, op_tensors, vec_name):

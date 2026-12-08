@@ -2104,7 +2104,23 @@ PlanarLinearOperator::matvec(VectorLike::CPtr vec)
     if (std::holds_alternative<BlockBackend::Scalar>(res)) {
         throw std::runtime_error("PlanarLinearOperator.matvec unexpectedly returned a scalar");
     }
-    return std::get<TensorPtr>(std::move(res));
+    auto result = std::get<TensorPtr>(std::move(res));
+    // The layout of the result of a planar diagram depends on the contraction order. Return it in
+    // the layout of the input, which is what Krylov-based algorithms expect.
+    auto codomain = as_strings(tvec->codomain_labels());
+    auto domain = as_strings(tvec->domain_labels());
+    if (as_strings(result->codomain_labels()) != codomain ||
+        as_strings(result->domain_labels()) != domain) {
+        auto result_labels = as_strings(result->labels.as_list());
+        std::vector<std::string> vec_labels = codomain;
+        vec_labels.insert(vec_labels.end(), domain.begin(), domain.end());
+        std::ranges::sort(result_labels);
+        std::ranges::sort(vec_labels);
+        if (result_labels == vec_labels) {
+            result = planar_permute_legs(result, as_leg_refs(codomain), as_leg_refs(domain));
+        }
+    }
+    return result;
 }
 
 TensorPtr

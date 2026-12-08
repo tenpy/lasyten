@@ -8,6 +8,7 @@ from lasyten.block_backends import Scalar
 no_symmetry = lasy.NoSymmetry().as_Symmetry()
 u1_symmetry = lasy.U1().as_Symmetry()
 fermion_parity = lasy.FermionParity().as_Symmetry()
+su2_symmetry = lasy._SU2().as_Symmetry()
 fibonacci_anyon_category = lasy.FibonacciAnyonCategory(handedness='left').as_Symmetry()
 
 
@@ -1399,8 +1400,11 @@ def test_PlanarDiagram_verify_diagram():
         )
 
 
-@pytest.mark.parametrize('symmetry', [no_symmetry, u1_symmetry, fibonacci_anyon_category])
-def test_PlanarLinearOperator(symmetry, np_random):
+@pytest.mark.parametrize('symmetry', [no_symmetry, u1_symmetry, su2_symmetry, fermion_parity, fibonacci_anyon_category])
+@pytest.mark.parametrize(
+    'vec_domain', [[], ['vR'], ['vR', 'p1']], ids=['all_codomain', 'vR_in_domain', 'vR_p1_in_domain']
+)
+def test_PlanarLinearOperator(symmetry, vec_domain, np_random):
     # ===========================================
     # define an operator
     # ===========================================
@@ -1508,10 +1512,12 @@ def test_PlanarLinearOperator(symmetry, np_random):
     assert op.codomain_labels == ['vL', 'p0', 'p1', 'vR']
     assert op.domain_labels == ['vL*', 'p0*', 'p1*', 'vR*']
 
-    H_theta = H.matvec(theta)
-    H_theta.test_sanity()
-    assert H_theta.codomain_labels == ['vL', 'p0', 'p1', 'vR']
-    assert H_theta.domain_labels == []
+    # matvec returns the result in the layout of the input, whichever the contraction order is
+    vec = lasy.planar.planar_permute_legs(theta, domain=vec_domain) if vec_domain else theta
+    H_vec = H.matvec(vec)
+    H_vec.test_sanity()
+    assert H_vec.codomain_labels == vec.codomain_labels
+    assert H_vec.domain_labels == vec.domain_labels
 
     # TeNPy EffectiveH overrides adjoint; C++ wrappers must reach the Python method via the
     # PlanarLinearOperator trampoline (PyLinearOperator::adjoint is not in the dynamic type).
@@ -1534,8 +1540,8 @@ def test_PlanarLinearOperator(symmetry, np_random):
     op_1 = lasy.planar.planar_permute_legs(op_1, codomain=['vL', 'p0', 'p1', 'vR'])
     assert lasy.almost_equal(op_1, op)
 
-    H_theta_1 = lasy.compose(op, theta)
-    assert lasy.almost_equal(H_theta_1, H_theta)
+    H_vec_1 = lasy.planar.planar_permute_legs(lasy.compose(op, theta), codomain=vec.codomain_labels)
+    assert lasy.almost_equal(H_vec_1, H_vec)
 
     # ===========================================
     # compare to manual contraction, using general (not planar) routines
@@ -1561,8 +1567,8 @@ def test_PlanarLinearOperator(symmetry, np_random):
     op_2 = lasy.permute_legs(op_2, ['vL', 'p0', 'p1', 'vR'], ['vL*', 'p0*', 'p1*', 'vR*'], bend_right=bend_right)
     assert lasy.almost_equal(op_2, op)
 
-    H_theta_2 = lasy.compose(op_2, theta)
-    assert lasy.almost_equal(H_theta_2, H_theta)
+    H_vec_2 = lasy.planar.planar_permute_legs(lasy.compose(op_2, theta), codomain=vec.codomain_labels)
+    assert lasy.almost_equal(H_vec_2, H_vec)
 
 
 @pytest.mark.parametrize('symmetry', [no_symmetry, u1_symmetry])
