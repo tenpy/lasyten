@@ -13,13 +13,19 @@
 #include <lasyten/tools.h>
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <initializer_list>
+#include <limits>
+#include <map>
 #include <numeric>
+#include <optional>
 #include <ranges>
 #include <set>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
+#include <vector>
 
 namespace lasyten {
 
@@ -871,16 +877,308 @@ ContractionTree::str() const
     return join_lines(root->_str_lines());
 }
 
+namespace {
+
+// Everything before the contractions are carried out, shared by `evaluate` and the greedy search.
+struct PreparedPlaceholders
+{
+    std::map<std::string, TensorPlaceholder> tensors;
+    std::vector<std::tuple<std::string, std::string, std::string>> traces;
+    std::vector<std::tuple<std::string, std::string, std::string, std::string>> contractions;
+    std::vector<std::pair<std::string, std::string>> open_legs;
+};
+
+// Check the placeholders `tensors` against the diagram and relabel their legs such that labels
+// are globally unique (prepend the name of the tensor it was originally on).
+[[nodiscard]] PreparedPlaceholders
+_prepare_placeholders(PlanarDiagram const& diagram,
+                      std::map<std::string, TensorPlaceholder> tensors)
+{
+    if (!map_keys_equal(tensors, diagram.tensors)) {
+        throw std::invalid_argument("Invalid tensor names (keys)");
+    }
+    PreparedPlaceholders prep;
+    auto& prepared = prep.tensors;
+    for (auto const& [name, t] : tensors) {
+        auto const& ph = diagram.tensors.at(name);
+        auto actual = t.string_labels();
+        auto expected = _expected_labels(ph.string_labels(), t);
+        _assert_cyclic_labels(name, expected, actual);
+        prepared.emplace(name, t.copy());
+    }
+
+    for (auto& [name, t] : prepared) {
+        std::map<std::string, std::string> mapping;
+        for (auto const& l : t.string_labels()) {
+            mapping[l] = planar_unique_label(name, l);
+        }
+        t.labels.update(mapping);
+    }
+    for (auto const& [t1, l1, t2, l2] : diagram.definition) {
+        auto rel_l1 = planar_unique_label(t1, l1);
+        bool t1_has = prepared.at(t1).labels.has(rel_l1);
+        if (!t2) {
+            if (!t1_has) {
+                throw std::invalid_argument(std::format("Missing open leg {}:{}", t1, l1));
+            }
+            prep.open_legs.emplace_back(rel_l1, l2);
+        } else if (t1 == *t2) {
+            auto rel_l2 = planar_unique_label(t1, l2);
+            bool t2_has = prepared.at(t1).labels.has(rel_l2);
+            if (!t1_has || !t2_has) {
+                throw std::invalid_argument(
+                  std::format("Missing trace legs {}:{}, {}:{}", t1, l1, t1, l2));
+            }
+            prep.traces.emplace_back(t1, rel_l1, rel_l2);
+        } else {
+            auto rel_l2 = planar_unique_label(*t2, l2);
+            bool t2_has = prepared.at(*t2).labels.has(rel_l2);
+            if (!t1_has || !t2_has) {
+                throw std::invalid_argument(
+                  std::format("Missing contraction legs {}:{}, {}:{}", t1, l1, *t2, l2));
+            }
+            prep.contractions.emplace_back(t1, rel_l1, *t2, rel_l2);
+        }
+    }
+    return prep;
+}
+
+// The checks of `PlanarDiagram::verify_diagram` that do not need the contraction order: tensor
+// names, leg labels and the number of legs.
+void
+_verify_structure(PlanarDiagram const& diagram)
+{
+    int64 num_legs = 0;
+    for (auto const& [t1, l1, t2, l2] : diagram.definition) {
+        check(diagram.tensors.contains(t1), std::format("No tensor with name {}", t1));
+        check(diagram.tensors.at(t1).labels.has(l1),
+              std::format("Tensor {} has no leg {}", t1, l1));
+        num_legs += 1;
+        if (!t2) {
+            check(is_valid_leg_label(l2), std::format("Invalid leg label {}", l2));
+        } else {
+            check(diagram.tensors.contains(*t2), std::format("No tensor with name {}", *t2));
+            check(diagram.tensors.at(*t2).labels.has(l2),
+                  std::format("Tensor {} has no leg {}", *t2, l2));
+            num_legs += 1;
+        }
+    }
+    int64 total_legs = 0;
+    for (auto const& [_, tensor] : diagram.tensors) {
+        total_legs += tensor.num_legs;
+    }
+    if (total_legs != num_legs) {
+        throw std::invalid_argument(
+          "Number of contracted and open legs does not match the total number of legs");
+    }
+
+    for (auto const& [name, ph] : diagram.tensors) {
+        _assert_valid_planar_placeholder_labels(ph.string_labels(),
+                                                std::format("Tensor '{}'", name));
+    }
+}
+
+// --- cost model of the greedy contraction order ---------------------------------------------
+// Sizes are handled as logarithms, such that large dimensions and large tensors do not overflow.
+
+// All dimensions have this size if no `dim_sizes` are given.
+constexpr float64 DEFAULT_DIM_SIZE = 1000.;
+// Costs that differ by less than this (in the logarithm) are considered equal.
+constexpr float64 GREEDY_LOG_TOL = 1e-9;
+
+using LogDimSizes = std::map<std::string, float64>;
+
+// ln of the size of every dimension symbol that occurs in the dims of `tensors`.
+[[nodiscard]] LogDimSizes
+_log_dim_sizes(TensorPlaceholderMap const& tensors, std::map<std::string, float64> const& sizes)
+{
+    std::set<std::string> symbols;
+    for (auto const& [_, ph] : tensors) {
+        for (auto const& dim : ph.dims) {
+            for (auto const& mono : dim.terms) {
+                for (auto const& [symbol, power] : mono.factors) {
+                    symbols.insert(symbol);
+                }
+            }
+        }
+    }
+    LogDimSizes logs;
+    if (sizes.empty()) {
+        for (auto const& symbol : symbols) {
+            logs[symbol] = std::log(DEFAULT_DIM_SIZE);
+        }
+        return logs;
+    }
+    std::vector<std::string> missing;
+    std::vector<std::string> invalid;
+    for (auto const& symbol : symbols) {
+        auto it = sizes.find(symbol);
+        if (it == sizes.end()) {
+            missing.push_back(symbol);
+        } else if (!std::isfinite(it->second) || !(it->second > 0.)) {
+            invalid.push_back(std::format("{}={}", symbol, it->second));
+        } else {
+            logs[symbol] = std::log(it->second);
+        }
+    }
+    if (!missing.empty()) {
+        throw std::invalid_argument(std::format("dim_sizes has no size for the dimension symbols "
+                                                "{} (legs without `dims` have the symbol '?')",
+                                                format_str_list(missing)));
+    }
+    if (!invalid.empty()) {
+        throw std::invalid_argument(
+          std::format("dim_sizes must be finite and positive, got {}", format_str_list(invalid)));
+    }
+    return logs;
+}
+
+[[nodiscard]] float64
+_logsumexp(std::vector<float64> const& values)
+{
+    if (values.empty()) {
+        return -std::numeric_limits<float64>::infinity();
+    }
+    auto top = *std::ranges::max_element(values);
+    float64 total = 0.;
+    for (auto v : values) {
+        total += std::exp(v - top);
+    }
+    return top + std::log(total);
+}
+
+[[nodiscard]] float64
+_logaddexp(float64 a, float64 b)
+{
+    return _logsumexp({ a, b });
+}
+
+// ln of the value of a polynomial of dimension symbols.
+[[nodiscard]] float64
+_log_size(BigOPolynomial const& poly, LogDimSizes const& logs)
+{
+    std::vector<float64> terms;
+    for (auto const& mono : poly.terms) {
+        float64 log_term = 0.;
+        for (auto const& [symbol, power] : mono.factors) {
+            log_term += static_cast<float64>(power) * logs.at(symbol);
+        }
+        terms.push_back(log_term);
+    }
+    return terms.empty() ? 0. : _logsumexp(terms);
+}
+
+// ln of the number of entries of a tensor.
+[[nodiscard]] float64
+_log_size(TensorPlaceholder const& ph, LogDimSizes const& logs)
+{
+    float64 res = 0.;
+    for (auto const& dim : ph.dims) {
+        res += _log_size(dim, logs);
+    }
+    return res;
+}
+
+// The legs of two groups of tensors that are contracted with each other, in the order of the
+// definition. `a` and `b` list the leg labels on the tensors of group 1 and group 2, respectively.
+struct SharedLegs
+{
+    std::vector<std::string> a;
+    std::vector<std::string> b;
+    std::optional<std::size_t> first; // index of the first of these contractions in `contractions`
+    bool first_is_in_a = true;        // whether that contraction starts at a tensor of group 1
+};
+
+[[nodiscard]] SharedLegs
+_shared_legs(
+  std::vector<std::tuple<std::string, std::string, std::string, std::string>> const& contractions,
+  std::set<std::string> const& group_a,
+  std::set<std::string> const& group_b)
+{
+    SharedLegs res;
+    for (std::size_t n = 0; n < contractions.size(); ++n) {
+        auto const& [t1, l1, t2, l2] = contractions[n];
+        bool forward = group_a.contains(t1) && group_b.contains(t2);
+        bool backward = group_a.contains(t2) && group_b.contains(t1);
+        if (!forward && !backward) {
+            continue;
+        }
+        if (!res.first) {
+            res.first = n;
+            res.first_is_in_a = forward;
+        }
+        res.a.push_back(forward ? l1 : l2);
+        res.b.push_back(forward ? l2 : l1);
+    }
+    return res;
+}
+
+// Result of contracting two placeholders, and its cost in the model above.
+struct PlaceholderStep
+{
+    TensorPlaceholder result;
+    float64 log_size_result;
+    float64 log_flops; // dense cost: size of the result times size of the contracted legs
+};
+
+// Throws `std::invalid_argument` if the contraction is not planar.
+[[nodiscard]] PlaceholderStep
+_contract_placeholders(TensorPlaceholder const& left,
+                       TensorPlaceholder const& right,
+                       std::vector<std::string> const& legs_left,
+                       std::vector<std::string> const& legs_right,
+                       LogDimSizes const& logs)
+{
+    auto result = planar_contraction(left, right, as_leg_refs(legs_left), as_leg_refs(legs_right));
+    auto log_left = _log_size(left, logs);
+    auto log_right = _log_size(right, logs);
+    auto log_result = _log_size(result, logs);
+    // size(left) * size(right) = size(result) * size(contracted legs)^2
+    auto log_contracted = 0.5 * (log_left + log_right - log_result);
+    return { std::move(result), log_result, log_result + log_contracted };
+}
+
+struct ReplayedTree
+{
+    TensorPlaceholder result;
+    std::set<std::string> members;
+};
+
+// Contract the tensors in the order given by `node`; the log-costs of all steps are appended to
+// `step_costs`. Throws `std::invalid_argument` if one of the contractions is not planar.
+[[nodiscard]] ReplayedTree
+_replay_tree(ContractionTreeNode const& node,
+             PreparedPlaceholders const& prep,
+             LogDimSizes const& logs,
+             std::vector<float64>& step_costs)
+{
+    if (node.is_leaf()) {
+        auto name = node.value.value_or("None");
+        return { prep.tensors.at(name), { name } };
+    }
+    auto left = _replay_tree(*node.left_child, prep, logs, step_costs);
+    auto right = _replay_tree(*node.right_child, prep, logs, step_costs);
+    auto legs = _shared_legs(prep.contractions, left.members, right.members);
+    auto step = _contract_placeholders(left.result, right.result, legs.a, legs.b, logs);
+    step_costs.push_back(step.log_flops);
+    left.members.insert(right.members.begin(), right.members.end());
+    return { std::move(step.result), std::move(left.members) };
+}
+
+} // namespace
+
 PlanarDiagram::PlanarDiagram(TensorPlaceholderMap tensors,
                              std::vector<std::string> tensor_names,
                              std::vector<DiagramInstruction> definition,
                              ContractionTree order,
-                             bool allow_multiple_charged_tensors)
+                             bool allow_multiple_charged_tensors,
+                             std::optional<std::map<std::string, float64>> dim_sizes)
   : tensors(std::move(tensors))
   , tensor_names_(std::move(tensor_names))
   , definition(std::move(definition))
   , order(std::move(order))
   , allow_multiple_charged_tensors(allow_multiple_charged_tensors)
+  , dim_sizes(std::move(dim_sizes).value_or(std::map<std::string, float64>{}))
 {
     if (this->order.num_leaves() != static_cast<int64>(this->tensors.size())) {
         throw std::invalid_argument("The planar diagram is disconnected");
@@ -894,13 +1192,15 @@ PlanarDiagram::PlanarDiagram(TensorPlaceholderMap tensors,
                              std::vector<std::string> tensor_names,
                              std::vector<DiagramInstruction> definition,
                              std::string const& order_str,
-                             bool allow_multiple_charged_tensors)
+                             bool allow_multiple_charged_tensors,
+                             std::optional<std::map<std::string, float64>> dim_sizes)
   : tensors(std::move(tensors))
   , tensor_names_(std::move(tensor_names))
   , definition(std::move(definition))
   , order(ContractionTree::from_single_node(tensor_names_.empty() ? std::string("_")
                                                                   : tensor_names_.front()))
   , allow_multiple_charged_tensors(allow_multiple_charged_tensors)
+  , dim_sizes(std::move(dim_sizes).value_or(std::map<std::string, float64>{}))
 {
     order = parse_order(order_str);
     if (this->order.num_leaves() != static_cast<int64>(this->tensors.size())) {
@@ -914,7 +1214,8 @@ PlanarDiagram::PlanarDiagram(TensorPlaceholderMap tensors,
 PlanarDiagram
 PlanarDiagram::add_tensor(TensorPlaceholderMap extra_tensors,
                           std::vector<DiagramInstruction> extra_definition,
-                          std::string const& order) const
+                          std::string const& order,
+                          std::optional<std::map<std::string, float64>> dim_sizes) const
 {
     extra_tensors = parse_tensors(std::move(extra_tensors));
     if (extra_tensors.size() != 1) {
@@ -978,7 +1279,8 @@ PlanarDiagram::add_tensor(TensorPlaceholderMap extra_tensors,
                          std::move(new_names),
                          std::move(new_definition),
                          order,
-                         allow_multiple_charged_tensors);
+                         allow_multiple_charged_tensors,
+                         dim_sizes.value_or(this->dim_sizes));
 }
 
 PlanarResult
@@ -1054,73 +1356,155 @@ PlanarDiagram::evaluate(std::map<std::string, TensorPtr> tensors) const
 TensorPlaceholder
 PlanarDiagram::evaluate(std::map<std::string, TensorPlaceholder> tensors) const
 {
-    if (!map_keys_equal(tensors, this->tensors)) {
-        throw std::invalid_argument("Invalid tensor names (keys)");
-    }
-    std::map<std::string, TensorPlaceholder> prepared;
-    for (auto const& [name, t] : tensors) {
-        auto const& ph = this->tensors.at(name);
-        auto actual = t.string_labels();
-        auto expected = _expected_labels(ph.string_labels(), t);
-        _assert_cyclic_labels(name, expected, actual);
-        prepared.emplace(name, t.copy());
-    }
-
-    // relabel such that labels are globally unique
-    // (prepend the name of the tensor it was originally on)
-    for (auto& [name, t] : prepared) {
-        std::map<std::string, std::string> mapping;
-        for (auto const& l : t.string_labels()) {
-            mapping[l] = planar_unique_label(name, l);
-        }
-        t.labels.update(mapping);
-    }
-    std::vector<std::tuple<std::string, std::string, std::string>> traces;
-    std::vector<std::tuple<std::string, std::string, std::string, std::string>> contractions;
-    std::vector<std::pair<std::string, std::string>> open_legs;
-    for (auto const& [t1, l1, t2, l2] : definition) {
-        auto rel_l1 = planar_unique_label(t1, l1);
-        bool t1_has = prepared.at(t1).labels.has(rel_l1);
-        if (!t2) {
-            if (!t1_has) {
-                throw std::invalid_argument(std::format("Missing open leg {}:{}", t1, l1));
-            }
-            open_legs.emplace_back(rel_l1, l2);
-        } else if (t1 == *t2) {
-            auto rel_l2 = planar_unique_label(t1, l2);
-            bool t2_has = prepared.at(t1).labels.has(rel_l2);
-            if (!t1_has || !t2_has) {
-                throw std::invalid_argument(
-                  std::format("Missing trace legs {}:{}, {}:{}", t1, l1, t1, l2));
-            }
-            traces.emplace_back(t1, rel_l1, rel_l2);
-        } else {
-            auto rel_l2 = planar_unique_label(*t2, l2);
-            bool t2_has = prepared.at(*t2).labels.has(rel_l2);
-            if (!t1_has || !t2_has) {
-                throw std::invalid_argument(
-                  std::format("Missing contraction legs {}:{}, {}:{}", t1, l1, *t2, l2));
-            }
-            contractions.emplace_back(t1, rel_l1, *t2, rel_l2);
-        }
-    }
-
-    _do_traces(prepared, traces);
-    _do_contractions(prepared, contractions, order);
-    if (prepared.size() != 1) {
+    auto prep = _prepare_placeholders(*this, std::move(tensors));
+    _do_traces(prep.tensors, prep.traces);
+    _do_contractions(prep.tensors, prep.contractions, order);
+    if (prep.tensors.size() != 1) {
         throw std::invalid_argument("Expected a single contraction result");
     }
-    return _extract_result(prepared, open_legs);
+    return _extract_result(prep.tensors, prep.open_legs);
 }
 
 ContractionTree
-PlanarDiagram::optimize_order(std::string const& strategy) const
+PlanarDiagram::optimize_order(std::string const& strategy,
+                              std::optional<std::map<std::string, float64>> dim_sizes) const
 {
-    if (strategy == "greedy") {
-        // falling back on order "by definition" as a very greedy optimization as a temp solution
-        return parse_order("definition");
+    if (strategy != "greedy") {
+        throw NotImplemented("Optimization of contraction order is not supported yet");
     }
-    throw NotImplemented("Optimization of contraction order is not supported yet");
+    if (tensors.size() < 2) {
+        return parse_order("definition"); // nothing to optimize (and no tensor to remove: error)
+    }
+    // The order is parsed inside the constructor, before `verify_diagram`: report invalid
+    // definitions in the same way, not with an obscure error of the search.
+    _verify_structure(*this);
+    auto const logs = _log_dim_sizes(tensors, dim_sizes ? *dim_sizes : this->dim_sizes);
+    auto prep = _prepare_placeholders(*this, tensors);
+    _do_traces(prep.tensors, prep.traces);
+
+    struct Node
+    {
+        TensorPlaceholder ph;
+        ContractionTree tree;
+        std::set<std::string> members;
+    };
+    // `nodes[i]` is nullopt once it was contracted into another node
+    std::vector<std::optional<Node>> nodes;
+    for (auto const& [name, ph] : prep.tensors) {
+        nodes.emplace_back(Node{ ph, ContractionTree::from_single_node(name), { name } });
+    }
+
+    // A pair of nodes that share legs, and what we would get by contracting all of them at once.
+    struct Candidate
+    {
+        std::size_t left;
+        std::size_t right;
+        TensorPlaceholder result;
+        float64 growth;    // ln(size(result) / (size(left) + size(right)))
+        float64 flops;     // ln of the cost of the step
+        std::size_t first; // position in the definition
+    };
+    using PairKey = std::pair<std::size_t, std::size_t>;
+    std::map<PairKey, Candidate> candidates;
+
+    auto add_candidate = [&](std::size_t i, std::size_t j) {
+        auto legs = _shared_legs(prep.contractions, nodes[i]->members, nodes[j]->members);
+        if (!legs.first) {
+            return;
+        }
+        // The left operand is the tensor that comes first in the definition. If that is not a
+        // planar contraction, try the other way around: `planar_contraction` rejects some planar
+        // pairs in one orientation (if all legs of the first operand are contracted, see
+        // `parse_leg_bipartition`).
+        auto const& legs_first = legs.first_is_in_a ? legs.a : legs.b;
+        auto const& legs_second = legs.first_is_in_a ? legs.b : legs.a;
+        auto first_idx = legs.first_is_in_a ? i : j;
+        auto second_idx = legs.first_is_in_a ? j : i;
+        for (bool swapped : { false, true }) {
+            auto left = swapped ? second_idx : first_idx;
+            auto right = swapped ? first_idx : second_idx;
+            try {
+                auto step = _contract_placeholders(nodes[left]->ph,
+                                                   nodes[right]->ph,
+                                                   swapped ? legs_second : legs_first,
+                                                   swapped ? legs_first : legs_second,
+                                                   logs);
+                auto growth = step.log_size_result - _logaddexp(_log_size(nodes[left]->ph, logs),
+                                                                _log_size(nodes[right]->ph, logs));
+                candidates.insert_or_assign(
+                  PairKey{ std::min(i, j), std::max(i, j) },
+                  Candidate{
+                    left, right, std::move(step.result), growth, step.log_flops, *legs.first });
+                return;
+            } catch (std::invalid_argument const&) {
+                // not a planar contraction in this orientation
+            }
+        }
+    };
+    auto is_better = [](Candidate const& x, Candidate const& y) {
+        if (std::abs(x.growth - y.growth) > GREEDY_LOG_TOL) {
+            return x.growth < y.growth;
+        }
+        if (std::abs(x.flops - y.flops) > GREEDY_LOG_TOL) {
+            return x.flops < y.flops;
+        }
+        return x.first < y.first;
+    };
+
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+        for (std::size_t j = i + 1; j < nodes.size(); ++j) {
+            add_candidate(i, j);
+        }
+    }
+    std::vector<float64> greedy_step_costs;
+    std::size_t num_alive = nodes.size();
+    while (num_alive > 1) {
+        Candidate const* best = nullptr;
+        for (auto const& [_, cand] : candidates) {
+            if (best == nullptr || is_better(cand, *best)) {
+                best = &cand;
+            }
+        }
+        if (best == nullptr) {
+            // Not expected for a connected planar diagram.
+            return parse_order("definition");
+        }
+        auto chosen = *best;
+        greedy_step_costs.push_back(chosen.flops);
+        auto fused = nodes[chosen.left]->tree.fuse(nodes[chosen.right]->tree);
+        auto members = std::move(nodes[chosen.left]->members);
+        members.insert(nodes[chosen.right]->members.begin(), nodes[chosen.right]->members.end());
+        nodes[chosen.left].reset();
+        nodes[chosen.right].reset();
+        std::erase_if(candidates, [&](auto const& entry) {
+            auto const& [pair, _] = entry;
+            return pair.first == chosen.left || pair.second == chosen.left ||
+                   pair.first == chosen.right || pair.second == chosen.right;
+        });
+        nodes.emplace_back(Node{ std::move(chosen.result), std::move(fused), std::move(members) });
+        --num_alive;
+        auto new_idx = nodes.size() - 1;
+        for (std::size_t i = 0; i < new_idx; ++i) {
+            if (nodes[i]) {
+                add_candidate(i, new_idx);
+            }
+        }
+    }
+    ContractionTree greedy_tree = std::move(nodes.back()->tree);
+
+    // Safeguard: keep the definition order unless the greedy order is strictly cheaper.
+    // This is also what makes the result the same as the definition order if all steps tie.
+    auto definition_tree = parse_order("definition");
+    std::vector<float64> definition_step_costs;
+    try {
+        _replay_tree(*definition_tree.root, prep, logs, definition_step_costs);
+    } catch (std::invalid_argument const&) {
+        return greedy_tree; // the definition order is not planar
+    }
+    if (_logsumexp(greedy_step_costs) < _logsumexp(definition_step_costs) - GREEDY_LOG_TOL) {
+        return greedy_tree;
+    }
+    return definition_tree;
 }
 
 std::vector<DiagramInstruction>
@@ -1321,7 +1705,8 @@ PlanarDiagram::parse_tensors(
 PlanarDiagram
 PlanarDiagram::remove_tensor(std::string const& name,
                              std::vector<DiagramInstruction> extra_definition,
-                             std::string const& order) const
+                             std::string const& order,
+                             std::optional<std::map<std::string, float64>> dim_sizes) const
 {
     if (!tensors.contains(name)) {
         throw std::invalid_argument(std::format("Tensor does not exist: {}", name));
@@ -1369,38 +1754,14 @@ PlanarDiagram::remove_tensor(std::string const& name,
                          std::move(new_names),
                          std::move(new_definition),
                          order,
-                         allow_multiple_charged_tensors);
+                         allow_multiple_charged_tensors,
+                         dim_sizes.value_or(this->dim_sizes));
 }
 
 std::pair<std::vector<std::string>, BigOPolynomial>
 PlanarDiagram::verify_diagram()
 {
-    int64 num_legs = 0;
-    for (auto const& [t1, l1, t2, l2] : definition) {
-        check(tensors.contains(t1), std::format("No tensor with name {}", t1));
-        check(tensors.at(t1).labels.has(l1), std::format("Tensor {} has no leg {}", t1, l1));
-        num_legs += 1;
-        if (!t2) {
-            check(is_valid_leg_label(l2), std::format("Invalid leg label {}", l2));
-        } else {
-            check(tensors.contains(*t2), std::format("No tensor with name {}", *t2));
-            check(tensors.at(*t2).labels.has(l2), std::format("Tensor {} has no leg {}", *t2, l2));
-            num_legs += 1;
-        }
-    }
-    int64 total_legs = 0;
-    for (auto const& [_, tensor] : tensors) {
-        total_legs += tensor.num_legs;
-    }
-    if (total_legs != num_legs) {
-        throw std::invalid_argument(
-          "Number of contracted and open legs does not match the total number of legs");
-    }
-
-    for (auto const& [name, ph] : tensors) {
-        _assert_valid_planar_placeholder_labels(ph.string_labels(),
-                                                std::format("Tensor '{}'", name));
-    }
+    _verify_structure(*this);
 
     // run the contraction with placeholders.
     // - verifies if the contractions actually are planar

@@ -347,18 +347,21 @@ class PlanarDiagram
     std::vector<std::string> open_legs;
     BigOPolynomial contraction_cost;
     bool allow_multiple_charged_tensors = false;
+    std::map<std::string, float64> dim_sizes;
 
     PlanarDiagram(TensorPlaceholderMap tensors,
                   std::vector<std::string> tensor_names,
                   std::vector<DiagramInstruction> definition,
                   ContractionTree order,
-                  bool allow_multiple_charged_tensors = false);
+                  bool allow_multiple_charged_tensors = false,
+                  std::optional<std::map<std::string, float64>> dim_sizes = std::nullopt);
 
     PlanarDiagram(TensorPlaceholderMap tensors,
                   std::vector<std::string> tensor_names,
                   std::vector<DiagramInstruction> definition,
                   std::string const& order,
-                  bool allow_multiple_charged_tensors = false);
+                  bool allow_multiple_charged_tensors = false,
+                  std::optional<std::map<std::string, float64>> dim_sizes = std::nullopt);
 
     [[nodiscard]] std::vector<std::string> const& tensor_names() const { return tensor_names_; }
 
@@ -382,9 +385,13 @@ class PlanarDiagram
     ///     definition, except for entries that correspond to legs that were open in the original
     ///     diagram and are now contracted with the new tensor.
     /// @param order Same as the parameter to `PlanarDiagram`, applies to the entire new diagram.
-    [[nodiscard]] PlanarDiagram add_tensor(TensorPlaceholderMap extra_tensors,
-                                           std::vector<DiagramInstruction> extra_definition,
-                                           std::string const& order = "definition") const;
+    /// @param dim_sizes Same as the parameter to `PlanarDiagram`. If not given, the `dim_sizes` of
+    /// this diagram are used.
+    [[nodiscard]] PlanarDiagram add_tensor(
+      TensorPlaceholderMap extra_tensors,
+      std::vector<DiagramInstruction> extra_definition,
+      std::string const& order = "definition",
+      std::optional<std::map<std::string, float64>> dim_sizes = std::nullopt) const;
 
     /// Do the contractions defined by the planar diagram for given concrete `tensors`.
     ///
@@ -404,7 +411,9 @@ class PlanarDiagram
     /// TODO make it easy to print what you need to hard-code.
     /// TODO allow relations like ``d < w < chi``, or ``d^2 < chi`` to simplify the polynomials.
     /// TODO support cost as polynomials or with concrete numbers
-    [[nodiscard]] ContractionTree optimize_order(std::string const& strategy) const;
+    [[nodiscard]] ContractionTree optimize_order(
+      std::string const& strategy,
+      std::optional<std::map<std::string, float64>> dim_sizes = std::nullopt) const;
 
     [[nodiscard]] static std::vector<DiagramInstruction> parse_definition(
       std::string const& definition);
@@ -435,10 +444,13 @@ class PlanarDiagram
     /// diagram and are now open legs. Same format as the `definition` parameter to
     /// `PlanarDiagram`.
     /// @param order Same as the parameter to `PlanarDiagram`, applies to the entire new diagram.
+    /// @param dim_sizes Same as the parameter to `PlanarDiagram`. If not given, the `dim_sizes` of
+    /// this diagram are used.
     [[nodiscard]] PlanarDiagram remove_tensor(
       std::string const& name,
       std::vector<DiagramInstruction> extra_definition = {},
-      std::string const& order = "greedy") const;
+      std::string const& order = "greedy",
+      std::optional<std::map<std::string, float64>> dim_sizes = std::nullopt) const;
 
     /// Verify the definition of the planar diagram. Returns the `open_legs`.
     ///
