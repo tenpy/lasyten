@@ -188,6 +188,23 @@ endif()
 # SVD / QR / eigh / eig. conda-forge ships Eigen (header-only) and either OpenBLAS or
 # MKL as liblapack/libblas; both provide the LAPACKE symbols.
 find_package(Eigen3 REQUIRED NO_MODULE)
+# Prefer Intel MKL single-dynamic library (libmkl_rt) when present and the user
+# did not set BLA_VENDOR. FindBLAS's default vendor walk tries threaded component
+# MKL (Intel10_64lp) first, then sequential; on conda-forge toolchains the
+# threaded link check often fails (undefined __atomic_*), so configure falls
+# through to libmkl_sequential and never reaches mkl_rt — even though conda
+# libblas.so usually points at mkl_rt (runtime-selectable threading). Explicit
+# -DBLA_VENDOR=... (e.g. OpenBLAS on macOS) is always respected.
+if(NOT BLA_VENDOR)
+  find_library(LASYTEN_MKL_RT_LIBRARY NAMES mkl_rt
+    HINTS ENV CONDA_PREFIX ${CMAKE_PREFIX_PATH}
+    PATH_SUFFIXES lib lib64)
+  if(LASYTEN_MKL_RT_LIBRARY)
+    set(BLA_VENDOR Intel10_64_dyn)
+    message(STATUS
+      "Preferring BLA_VENDOR=Intel10_64_dyn (${LASYTEN_MKL_RT_LIBRARY})")
+  endif()
+endif()
 find_package(LAPACK REQUIRED)
 find_path(LASYTEN_LAPACKE_INCLUDE_DIR lapacke.h
   HINTS "$ENV{CONDA_PREFIX}" "${CMAKE_PREFIX_PATH}"
@@ -196,6 +213,7 @@ find_path(LASYTEN_LAPACKE_INCLUDE_DIR lapacke.h
 cmake_print_variables(Eigen3_VERSION)
 cmake_print_variables(LAPACK_LIBRARIES)
 cmake_print_variables(LASYTEN_LAPACKE_INCLUDE_DIR)
+cmake_print_variables(BLA_VENDOR)
 
 if(NOT LASYTEN_WITH_PYTHON)
   # NOTE: keep this in sync with src/CMakeLists.txt (LASYTEN_PYTHON_API_SOURCES) and

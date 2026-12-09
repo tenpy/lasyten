@@ -2,8 +2,10 @@ Profiling findings (2026-12-09)
 ===============================
 
 Environment: RelWithDebInfo (``-O2 -g -DNDEBUG -fno-omit-frame-pointer``),
-``build/profile``, sequential MKL. Tools: ``perf`` (DWARF call graphs) +
-FlameGraph; spot checks with ``py-spy --native``.
+``build/profile``. Baseline profiles used sequential MKL components;
+after opt 5 the tree links ``libmkl_rt`` (runtime-threaded). Tools:
+``perf`` (DWARF call graphs) + FlameGraph; spot checks with
+``py-spy --native``.
 
 Wall-clock context also uses the Release suite in
 ``benchmark/results/2026-12-09/nanobind.json``.
@@ -75,8 +77,13 @@ combine/split story from the timing suite.
 ``tdot_matrix`` nosym + eigen
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-~11 µs/iter. **~79% leaf in MKL GEMM** (kernel + packing). Healthy dense path;
-little lasyten overhead to reclaim at this size.
+**Before (sequential MKL):** ~11 µs/iter at dim 64; **~79% leaf in MKL GEMM**
+(kernel + packing). Healthy dense path; little lasyten overhead at that size.
+
+**After opt 5 (``mkl_rt``):** dim 64 ~9.0 µs (small win — GEMM too small to
+amortize threads). Larger maps show the link change: dim 256 ~457 µs →
+~118 µs (~3.9×); dim 512 ~3.7 ms → ~0.71 ms (~5.2×). Setting
+``MKL_NUM_THREADS=1`` recovers the sequential times, confirming threading.
 
 
 Optimization track record
@@ -131,9 +138,19 @@ Optimization track record
      ~3×.
    - Tests: full ``pytest tests/python_tests`` green (13295 passed).
 
-5. **Eigen / MKL threading (env / link, not algorithm; open)**
-   - Prefer ``libmkl_rt`` / threaded MKL in CMake when available for fair
-     Release comparisons; orthogonal to symmetry overhead.
+5. **Eigen / MKL threading via ``libmkl_rt`` (done)**
+   - Change: when ``libmkl_rt`` is present and the user did not set
+     ``BLA_VENDOR``, CMake sets ``BLA_VENDOR=Intel10_64_dyn`` before
+     ``find_package(LAPACK)``. Default FindBLAS prefers sequential component
+     MKL after threaded ``Intel10_64lp`` fails its link check on conda
+     toolchains (undefined ``__atomic_*``); ``mkl_rt`` is what conda
+     ``libblas.so`` usually points at and selects threading at runtime.
+     Explicit ``-DBLA_VENDOR=...`` (e.g. OpenBLAS on macOS) still wins.
+   - Re-profile (``tdot_matrix`` nosym eigen): dim 64 ~11 µs → ~9.0 µs;
+     dim 256 ~457 µs → ~118 µs; dim 512 ~3.7 ms → ~0.71 ms. ``_core``
+     ``DT_NEEDED`` is ``libmkl_rt.so.3``; ``MKL_NUM_THREADS=1`` matches the
+     old sequential wall times.
+   - Tests: full ``pytest tests/python_tests`` green (13295 passed).
 
 
 What not to chase first
@@ -151,7 +168,7 @@ What not to chase first
 Suggested next experiments
 --------------------------
 
-1. Prefer ``mkl_rt`` / threaded MKL in CMake (item 5); re-profile nosym /
-   large-dim ``tdot``.
-2. Further combine front-end cost (``permute_legs`` / ``make_pipe``) if
+1. Further combine front-end cost (``permute_legs`` / ``make_pipe``) if
    combine-heavy workflows still dominate after opts 1+4.
+2. Re-run the Release timing suite with the ``mkl_rt`` link for fair BLAS
+   baselines at large dim (opt 5 changes the link, not the algorithms).
