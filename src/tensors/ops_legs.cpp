@@ -916,8 +916,16 @@ combine_legs(TensorCPtr tensor,
 
     std::vector<Leg::Ptr> domain_spaces(domain_spaces_reversed.rbegin(),
                                         domain_spaces_reversed.rend());
-    auto codomain_tp = make_tensor_product(std::move(codomain_spaces), tensor->symmetry);
-    auto domain_tp = make_tensor_product(std::move(domain_spaces), tensor->symmetry);
+    // Nesting legs into pipes does not change the flat factors of each (co)domain, so the
+    // fused sector tables match the post-permute tensor (same reuse as split_legs).
+    auto codomain_tp = make_tensor_product(std::move(codomain_spaces),
+                                           tensor->symmetry,
+                                           tensor->codomain->sector_decomposition,
+                                           tensor->codomain->multiplicities);
+    auto domain_tp = make_tensor_product(std::move(domain_spaces),
+                                         tensor->symmetry,
+                                         tensor->domain->sector_decomposition,
+                                         tensor->domain->multiplicities);
 
     std::sort(which_legs_v.begin(), which_legs_v.end());
     for (std::size_t k = 0; k < which_legs_v.size(); ++k) {

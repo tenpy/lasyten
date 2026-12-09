@@ -58,9 +58,12 @@ Release plots and explained why FTB ``combine_legs`` was costly while
 ``split_legs`` is flat.
 
 **After opt 1:** ~3.8 µs/iter (~11×). ``combine_permutations`` leaf share
-**0%**. Remaining time is sector fusion / Python / allocator noise; the hot
-loop is short enough that ``perf`` mostly samples process startup unless
-iterations are very large.
+**0%**. Remaining time was sector fusion / Python / allocator noise.
+
+**After opt 4:** wall still ~3.6–3.7 µs at dim 64 (already metadata-noise
+limited). ``calc_sectors_of_spaces`` / ``_multiple_fusion_broadcast`` leaf
+share dropped (~3.0%+~2.6% → ~0.7%+~0.7% on a long sample) by reusing the
+post-permute (co)domain sector tables like ``split_legs``.
 
 ``split_legs`` U(1) fusion_tree
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -118,15 +121,19 @@ Optimization track record
      alloc leaf share reduced; fusion still ~3.9 µs. Multi-leg ~2.0 ms.
    - Tests: full ``pytest tests/python_tests`` green (13295 passed).
 
-4. **TensorProduct / sector rebuild on combine (smaller than (1); open)**
-   - After opt 1 this is a larger *relative* share of remaining combine time.
-   - Idea: cache or reuse sector tables when pipe factors do not change the
-     fused charge content (similar to how ``split_legs`` reuses parent
-     ``sector_decomposition``).
+4. **TensorProduct / sector rebuild on combine (done)**
+   - Change: ``combine_legs`` passes the post-permute
+     ``tensor->(co)domain->sector_decomposition`` / ``multiplicities`` into
+     ``make_tensor_product`` (same pattern as ``split_legs``). Nesting legs
+     into pipes does not change flat factors, so fused sectors match.
+   - Re-profile (``combine_legs`` u1 fusion_tree eigen dim 64): wall ~3.6 µs
+     (unchanged vs post-opt-1 noise floor); sector-fusion leaf share down
+     ~3×.
+   - Tests: full ``pytest tests/python_tests`` green (13295 passed).
 
-5. **Eigen / MKL threading (env / link, not algorithm)**
-   - Prefer ``libmkl_intel_thread`` / ``mkl_rt`` in CMake when available for
-     fair Release comparisons; orthogonal to symmetry overhead.
+5. **Eigen / MKL threading (env / link, not algorithm; open)**
+   - Prefer ``libmkl_rt`` / threaded MKL in CMake when available for fair
+     Release comparisons; orthogonal to symmetry overhead.
 
 
 What not to chase first
@@ -144,7 +151,7 @@ What not to chase first
 Suggested next experiments
 --------------------------
 
-1. TensorProduct / sector rebuild on combine (item 4) — now a larger relative
-   share of remaining FTB ``combine_legs`` time after opt 1.
-2. Optionally re-link with threaded MKL and re-run nosym / large-dim ``tdot``
-   for a fair BLAS baseline.
+1. Prefer ``mkl_rt`` / threaded MKL in CMake (item 5); re-profile nosym /
+   large-dim ``tdot``.
+2. Further combine front-end cost (``permute_legs`` / ``make_pipe``) if
+   combine-heavy workflows still dominate after opts 1+4.
