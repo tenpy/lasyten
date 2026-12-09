@@ -1,3 +1,5 @@
+import math
+
 import numpy as np
 import numpy.testing as npt
 import pytest
@@ -8,6 +10,8 @@ from lasyten.block_backends import Scalar
 no_symmetry = lasy.NoSymmetry().as_Symmetry()
 u1_symmetry = lasy.U1().as_Symmetry()
 fermion_parity = lasy.FermionParity().as_Symmetry()
+su2_symmetry = lasy._SU2().as_Symmetry()
+fermion_number = lasy.FermionNumber().as_Symmetry()
 fibonacci_anyon_category = lasy.FibonacciAnyonCategory(handedness='left').as_Symmetry()
 
 
@@ -946,7 +950,8 @@ def test_PlanarDiagram(symmetry, np_random):
     res = density_matrix_mixing_left(Lp=Lp, Lp_hc=Lp.hc, W=W, W_hc=W.hc, mixL=mixL, theta=theta, theta_hc=theta.hc)
     res.test_sanity()
     assert res.labels == ['vL', 'p', 'p*', 'vL*'], 'if cyclical need to redesign test. otherwise wrong!'
-    assert res.num_codomain_legs == 4, 'if this fails, just need to redesign tests'
+    # the codomain/domain split of the result depends on the contraction order (here: greedy)
+    assert res.num_codomain_legs == 2, 'if this fails, just need to redesign tests'
 
     # ===========================================
     # compare to manual contraction, using planar routines
@@ -1399,8 +1404,11 @@ def test_PlanarDiagram_verify_diagram():
         )
 
 
-@pytest.mark.parametrize('symmetry', [no_symmetry, u1_symmetry, fibonacci_anyon_category])
-def test_PlanarLinearOperator(symmetry, np_random):
+@pytest.mark.parametrize('symmetry', [no_symmetry, u1_symmetry, su2_symmetry, fermion_parity, fibonacci_anyon_category])
+@pytest.mark.parametrize(
+    'vec_domain', [[], ['vR'], ['vR', 'p1']], ids=['all_codomain', 'vR_in_domain', 'vR_p1_in_domain']
+)
+def test_PlanarLinearOperator(symmetry, vec_domain, np_random):
     # ===========================================
     # define an operator
     # ===========================================
@@ -1508,10 +1516,12 @@ def test_PlanarLinearOperator(symmetry, np_random):
     assert op.codomain_labels == ['vL', 'p0', 'p1', 'vR']
     assert op.domain_labels == ['vL*', 'p0*', 'p1*', 'vR*']
 
-    H_theta = H.matvec(theta)
-    H_theta.test_sanity()
-    assert H_theta.codomain_labels == ['vL', 'p0', 'p1', 'vR']
-    assert H_theta.domain_labels == []
+    # matvec returns the result in the layout of the input, whichever the contraction order is
+    vec = lasy.planar.planar_permute_legs(theta, domain=vec_domain) if vec_domain else theta
+    H_vec = H.matvec(vec)
+    H_vec.test_sanity()
+    assert H_vec.codomain_labels == vec.codomain_labels
+    assert H_vec.domain_labels == vec.domain_labels
 
     # TeNPy EffectiveH overrides adjoint; C++ wrappers must reach the Python method via the
     # PlanarLinearOperator trampoline (PyLinearOperator::adjoint is not in the dynamic type).
@@ -1534,8 +1544,8 @@ def test_PlanarLinearOperator(symmetry, np_random):
     op_1 = lasy.planar.planar_permute_legs(op_1, codomain=['vL', 'p0', 'p1', 'vR'])
     assert lasy.almost_equal(op_1, op)
 
-    H_theta_1 = lasy.compose(op, theta)
-    assert lasy.almost_equal(H_theta_1, H_theta)
+    H_vec_1 = lasy.planar.planar_permute_legs(lasy.compose(op, theta), codomain=vec.codomain_labels)
+    assert lasy.almost_equal(H_vec_1, H_vec)
 
     # ===========================================
     # compare to manual contraction, using general (not planar) routines
@@ -1561,8 +1571,8 @@ def test_PlanarLinearOperator(symmetry, np_random):
     op_2 = lasy.permute_legs(op_2, ['vL', 'p0', 'p1', 'vR'], ['vL*', 'p0*', 'p1*', 'vR*'], bend_right=bend_right)
     assert lasy.almost_equal(op_2, op)
 
-    H_theta_2 = lasy.compose(op_2, theta)
-    assert lasy.almost_equal(H_theta_2, H_theta)
+    H_vec_2 = lasy.planar.planar_permute_legs(lasy.compose(op_2, theta), codomain=vec.codomain_labels)
+    assert lasy.almost_equal(H_vec_2, H_vec)
 
 
 @pytest.mark.parametrize('symmetry', [no_symmetry, u1_symmetry])
@@ -2071,3 +2081,408 @@ def test_issue_273(symmetry, backend, np_random):
 
     new_RP_diagram = diagram.evaluate(dict(RP=RP, W=W, ket=ket, bra=bra))
     assert lasy.planar.planar_almost_equal(new_RP, new_RP_diagram)
+
+
+# ===========================================
+# greedy contraction order
+# ===========================================
+
+# Planar diagrams as they arise in DMRG, without the tenpy classes. The definitions are given for the
+# order of the tensors in `tensors`; the contraction order is not hard-coded.
+GREEDY_DIAGRAMS = dict(
+    # the operator of the two-site effective Hamiltonian; the matvec is built from it with add_tensor
+    two_site_op=dict(
+        tensors='Lp[vR*, wR, vR], W0[wL, p, wR, p*], W1[wL, p, wR, p*], Rp[vL*, vL, wL]',
+        definition='Lp:vR* -> vL, Lp:wR @ W0:wL, Lp:vR -> vL*, '
+        'W0:p -> p0, W0:wR @ W1:wL, W0:p* -> p0*, '
+        'W1:p -> p1, W1:wR @ Rp:wL, W1:p* -> p1*, '
+        'Rp:vL* -> vR, Rp:vL -> vR*',
+        dims=dict(chi=['vR', 'vR*', 'vL', 'vL*'], w=['wL', 'wR'], d=['p', 'p*']),
+    ),
+    # update of a right environment: RP with ket, W and bra
+    RP_update=dict(
+        tensors='RP[wL, vL*, vL], Bk[vL, p, vR], W[wL, p, wR, p*], Bb[vR*, p*, vL*]',
+        definition='RP:wL @ W:wR, RP:vL* @ Bb:vR*, RP:vL @ Bk:vR, Bk:vL -> vL, Bk:p @ W:p*, '
+        'W:wL -> wL, W:p @ Bb:p*, Bb:vL* -> vL*',
+        dims=dict(chi=['vR', 'vR*', 'vL', 'vL*'], d=['p', 'p*'], w=['wL', 'wR']),
+    ),
+    # bra-W-ket contracted with a right environment that has no MPO leg, and W has no wR leg
+    transfer=dict(
+        tensors='RP[vL*, vL], W[wL, p, p*], ket[vL, p, vR], bra[vR*, p*, vL*]',
+        definition='RP:vL @ ket:vR, ket:p @ W:p*, RP:vL* @ bra:vR*, W:p @ bra:p*, '
+        'ket:vL -> vL, bra:vL* -> vL*, W:wL -> wL',
+        dims=dict(chi=['vR', 'vL', 'vR*', 'vL*'], d=['p', 'p*'], w=['wL']),
+    ),
+    # the ring of test_PlanarDiagram_contraction_orders
+    ring=dict(
+        tensors='T1[vL, vR], T2[vL, vR], T3[vL, w, vR], T4[vL, w, vR]',
+        definition='T1:vL @ T2:vR, T1:vR @ T4:vR, T2:vL @ T3:vL, T3:vR @ T4:vL, T3:w -> w1, T4:w -> w2',
+        dims=dict(chi=['vR', 'vL'], w=['w']),
+    ),
+    # the same with a partial trace on T4
+    ring_trace=dict(
+        tensors='T1[vL, vR], T2[vL, vR], T3[vL, w, vR], T4[vL, w, vR, t1, t2]',
+        definition='T1:vL @ T2:vR, T1:vR @ T4:vR, T2:vL @ T3:vL, T3:vR @ T4:vL, T3:w -> w1, T4:w -> w2, T4:t1 @ T4:t2',
+        dims=dict(chi=['vR', 'vL', 't1', 't2'], w=['w']),
+    ),
+    # A and B share two legs that enclose C: contracting A with B first is not planar
+    nonplanar_pair=dict(
+        tensors='A[a, c, b, o1], B[b, d, a, o2], C[c, d]',
+        definition='A:c @ C:c, C:d @ B:d, A:a @ B:a, A:b @ B:b, A:o1 -> o1, B:o2 -> o2',
+        dims=dict(chi=['a', 'b', 'c', 'd'], d=['o1', 'o2']),
+    ),
+    # the diagram of test_PlanarDiagram
+    density_matrix_mixing=dict(
+        tensors='Lp[vR*, wR, vR], Lp_hc[vR*, wR*, vR], W[wL, p, wR, p*], W_hc[p, wR*, p*, wL*], '
+        'mixL[wL, wL*], theta[vL, p0, p1, vR], theta_hc[vR*, p1*, p0*, vL*]',
+        definition='Lp:vR @ theta:vL, Lp:wR @ W:wL, Lp:vR* -> vL, '
+        'theta:p0 @ W:p*, theta:p1 @ theta_hc:p1*, theta:vR @ theta_hc:vR*, '
+        'W:p -> p, W:wR @ mixL:wL, '
+        'Lp_hc:vR -> vL*, Lp_hc:wR* @ W_hc:wL*, Lp_hc:vR* @ theta_hc:vL*, '
+        'W_hc:p @ theta_hc:p0*, W_hc:p* -> p*, W_hc:wR* @ mixL:wL*',
+        dims=dict(
+            chi=['vR', 'vL', 'vR*', 'vL*'], w=['wL', 'wR', 'wL*', 'wR*'], d=['p', 'p*', 'p0', 'p0*', 'p1', 'p1*']
+        ),
+    ),
+)
+
+# the vector for the two-site effective Hamiltonian, added to the 'two_site_op' diagram
+GREEDY_TWO_SITE_THETA = dict(
+    tensor='theta[vL, p0, p1, vR]',
+    extra_definition='theta:vL @ Lp:vR, theta:p0 @ W0:p*, theta:p1 @ W1:p*, theta:vR @ Rp:vL',
+    extra_dims=dict(chi=['vL', 'vR'], d=['p0', 'p1']),
+)
+
+
+def make_greedy_diagram(name: str, **kwargs) -> lasy.PlanarDiagram:
+    """One of the `GREEDY_DIAGRAMS`, or ``'two_site_matvec'``. `kwargs` are given to the `PlanarDiagram`.
+
+    For ``'two_site_matvec'``, the `order` is that of the diagram after adding the vector, and the
+    `dim_sizes` are given to the diagram of the operator, which they are inherited from.
+    """
+    if name != 'two_site_matvec':
+        return lasy.PlanarDiagram(**GREEDY_DIAGRAMS[name], **kwargs)
+    order = kwargs.pop('order', 'greedy')
+    op_diagram = lasy.PlanarDiagram(**GREEDY_DIAGRAMS['two_site_op'], order='definition', **kwargs)
+    return op_diagram.add_tensor(**GREEDY_TWO_SITE_THETA, order=order)
+
+
+# a space with several sectors for every symmetry, such that the contractions are not trivially zero
+GREEDY_SYMMETRY_SECTORS = [
+    pytest.param(no_symmetry, [[0]], id='no_symmetry'),
+    pytest.param(u1_symmetry, [[-1], [0], [1]], id='u1_symmetry'),
+    pytest.param(su2_symmetry, [[1], [2]], id='su2_symmetry'),
+    pytest.param(fermion_parity, [[0], [1]], id='fermion_parity'),
+    pytest.param(fermion_number, [[0], [1]], id='fermion_number'),
+    pytest.param(fibonacci_anyon_category, [[0], [1]], id='fibonacci_anyon_category'),
+]
+
+
+def random_diagram_tensors(diagram: lasy.PlanarDiagram, symmetry, sectors, np_random) -> dict:
+    """Random tensors with all legs in the codomain that fit the placeholders of `diagram`.
+
+    The legs of a contraction get the same space ``S``, and its dual ``S.dual``. Open legs get ``S``.
+    """
+    space = lasy.ElementarySpace.from_defining_sectors(symmetry, np.array(sectors), [2] * len(sectors))
+    leg_spaces = {}
+    for name1, label1, name2, label2 in diagram.definition:
+        leg_spaces[name1, label1] = space
+        if name2 is not None:
+            leg_spaces[name2, label2] = space.dual
+    return {
+        name: lasy.testing.random_tensor(
+            symmetry,
+            codomain=[leg_spaces[name, label] for label in placeholder.string_labels()],
+            labels=placeholder.string_labels(),
+            all_blocks=True,
+            np_random=np_random,
+        )
+        for name, placeholder in diagram.tensors.items()
+    }
+
+
+@pytest.mark.parametrize('symmetry, sectors', GREEDY_SYMMETRY_SECTORS)
+@pytest.mark.parametrize('name', [*GREEDY_DIAGRAMS, 'two_site_matvec'])
+def test_PlanarDiagram_greedy_matches_definition(name, symmetry, sectors, np_random):
+    greedy = make_greedy_diagram(name)
+    reference = make_greedy_diagram(name, order='definition')
+    tensors = random_diagram_tensors(greedy, symmetry, sectors, np_random)
+    result = greedy.evaluate(tensors)
+    expect = reference.evaluate(tensors)
+    result.test_sanity()
+    assert lasy.norm(expect) > 0
+    assert result.num_legs == len(greedy.open_legs)
+    assert lasy.planar.planar_almost_equal(result, expect)
+
+
+@pytest.mark.parametrize(
+    'name, dim_sizes, expect_cost',
+    [
+        # Transfer diagram, see the 'bra-W-ket3 @ RP2' diagram of tenpy. The order RP @ ket, then W, then bra
+        # costs 'chi^2 d^2 w^1 + chi^3 d^1 w^1'. Contracting W last is 'chi^2 d^2 w^1 + chi^3 d^2'
+        # and cheaper iff w > d (the terms chi^3 d w and chi^3 d^2).
+        pytest.param('transfer', dict(chi=100, d=2, w=5), 'chi^2 d^2 w^1 + chi^3 d^2', id='transfer_w_larger_d'),
+        pytest.param('transfer', dict(chi=100, d=5, w=2), 'chi^2 d^2 w^1 + chi^3 d^1 w^1', id='transfer_w_smaller_d'),
+        # Two-site matvec: contracting theta with Rp, W1, W0, Lp one by one (cost chi^3 d^2 w, chi^2 d^3 w^2) is the
+        # optimum for chi >> d, w. We use d = 3: for d = 2, forming W0 @ W1 first has the same numeric cost
+        # (chi^2 d^4 w^2 = 2 chi^2 d^3 w^2), so which of the two is chosen would depend on the tie break.
+        pytest.param(
+            'two_site_matvec',
+            dict(chi=100, d=3, w=5),
+            'chi^2 d^3 w^2 + chi^3 d^2 w^1',
+            id='two_site_matvec',
+        ),
+    ],
+)
+def test_PlanarDiagram_greedy_regime(name, dim_sizes, expect_cost):
+    # for the two-site matvec, the sizes are given to the diagram of the operator and inherited by add_tensor
+    diagram = make_greedy_diagram(name, dim_sizes=dim_sizes)
+    assert diagram.dim_sizes == dim_sizes
+    assert str(diagram.contraction_cost) == expect_cost
+
+
+def test_PlanarDiagram_greedy_default():
+    # contracting the added tensor theta last forms the operator, with a chi^4 term (tenpy/lasyten#348)
+    default_diagram = make_greedy_diagram('two_site_matvec', order='greedy')
+    definition_diagram = make_greedy_diagram('two_site_matvec', order='definition')
+    assert 'chi^4' in str(definition_diagram.contraction_cost)
+    assert 'chi^4' not in str(default_diagram.contraction_cost)
+    assert str(default_diagram.order) != str(definition_diagram.order)
+    # no order argument is the same as order='greedy'
+    op_diagram = lasy.PlanarDiagram(**GREEDY_DIAGRAMS['two_site_op'])
+    assert str(op_diagram.order) == str(lasy.PlanarDiagram(**GREEDY_DIAGRAMS['two_site_op'], order='greedy').order)
+    matvec_diagram = op_diagram.add_tensor(**GREEDY_TWO_SITE_THETA)
+    assert str(matvec_diagram.order) == str(default_diagram.order)
+    removed = matvec_diagram.remove_tensor(
+        'theta', extra_definition='Lp:vR -> vL*, W0:p* -> p0*, W1:p* -> p1*, Rp:vL -> vR*'
+    )
+    removed_greedy = matvec_diagram.remove_tensor(
+        'theta', extra_definition='Lp:vR -> vL*, W0:p* -> p0*, W1:p* -> p1*, Rp:vL -> vR*', order='greedy'
+    )
+    assert str(removed.order) == str(removed_greedy.order)
+
+
+def test_PlanarDiagram_greedy_deterministic():
+    # with these sizes, W is contracted last, which is not the order of the definition
+    kwargs = dict(GREEDY_DIAGRAMS['transfer'], dim_sizes=dict(chi=100, d=2, w=5))
+    diagram = lasy.PlanarDiagram(**kwargs, order='greedy')
+    assert str(diagram.order) != str(lasy.PlanarDiagram(**kwargs, order='definition').order)
+    assert str(lasy.PlanarDiagram(**kwargs, order='greedy').order) == str(diagram.order)
+    # the order of the tensors does not matter
+    reordered_tensors = 'bra[vR*, p*, vL*], ket[vL, p, vR], W[wL, p, p*], RP[vL*, vL]'
+    reordered = lasy.PlanarDiagram(**{**kwargs, 'tensors': reordered_tensors}, order='greedy')
+    assert str(reordered.order) == str(diagram.order)
+
+
+def test_PlanarDiagram_greedy_ties_keep_definition_order():
+    # chain of equal tensors: all steps cost the same
+    kwargs = dict(
+        tensors='A[o1, r], B[l, r], C[l, r], D[l, o2]',
+        definition='A:r @ B:l, B:r @ C:l, C:r @ D:l, A:o1 -> o1, D:o2 -> o2',
+        dims=dict(chi=['o1', 'o2', 'l', 'r']),
+    )
+    definition_diagram = lasy.PlanarDiagram(**kwargs, order='definition')
+    greedy_diagram = lasy.PlanarDiagram(**kwargs, order='greedy')
+    assert str(greedy_diagram.order) == str(definition_diagram.order)
+
+
+def test_PlanarDiagram_dim_sizes():
+    kwargs = dict(GREEDY_DIAGRAMS['transfer'], order='greedy')
+    with pytest.raises(ValueError, match='no size for the dimension symbols'):
+        lasy.PlanarDiagram(**kwargs, dim_sizes=dict(chi=100, d=2))
+    with pytest.raises(ValueError, match='finite and positive'):
+        lasy.PlanarDiagram(**kwargs, dim_sizes=dict(chi=100, d=2, w=0))
+    # symbols that are not used are allowed
+    diagram = lasy.PlanarDiagram(**kwargs, dim_sizes=dict(chi=100, d=2, w=5, c=1))
+    assert diagram.dim_sizes == dict(chi=100, d=2, w=5, c=1)
+    # add_tensor and remove_tensor inherit the sizes, unless they are given
+    removed = diagram.remove_tensor('W', extra_definition='ket:p -> p, bra:p* -> p*')
+    assert removed.dim_sizes == diagram.dim_sizes
+    assert diagram.remove_tensor(
+        'W', extra_definition='ket:p -> p, bra:p* -> p*', dim_sizes=dict(chi=1, d=1, w=1)
+    ).dim_sizes == dict(chi=1, d=1, w=1)
+
+
+def make_grid_diagram(num_rows: int, num_cols: int, seed: int, **kwargs) -> lasy.PlanarDiagram:
+    """A random planar diagram with tensors on a grid, with a random subset of the bonds between neighbours.
+
+    The bonds are removed such that the diagram stays connected. Every tensor on the boundary of the grid has
+    one open leg, which points outwards (so the open legs are all on the outer face). The legs of a tensor are
+    in the counter-clockwise order up, left, down, right. The dimension of each leg is chi, d or w.
+    The diagram is created with `kwargs`.
+    """
+    rng = np.random.default_rng(seed)
+    sites = [(r, c) for r in range(num_rows) for c in range(num_cols)]
+    bonds = [((r, c), (r, c + 1)) for r in range(num_rows) for c in range(num_cols - 1)]
+    bonds += [((r, c), (r + 1, c)) for r in range(num_rows - 1) for c in range(num_cols)]
+
+    def is_connected(kept_bonds):
+        reached = {sites[0]}
+        changed = True
+        while changed:
+            changed = False
+            for site1, site2 in kept_bonds:
+                if (site1 in reached) != (site2 in reached):
+                    reached |= {site1, site2}
+                    changed = True
+        return len(reached) == len(sites)
+
+    kept = list(bonds)
+    for bond in rng.permutation(len(bonds)):
+        candidate = [b for b in kept if b != bonds[bond]]
+        if rng.random() < 0.4 and is_connected(candidate):
+            kept = candidate
+
+    # slots (up, left, down, right) of each site: a bond label, an open leg label or nothing
+    slots = {site: [None] * 4 for site in sites}
+    dim_of_label = {}
+    for n, ((r1, c1), (r2, c2)) in enumerate(kept):
+        label = f'b{n}'
+        dim_of_label[label] = rng.choice(['chi', 'd', 'w'])
+        if r1 == r2:  # horizontal bond: right of the first, left of the second
+            slots[r1, c1][3] = label
+            slots[r2, c2][1] = label
+        else:  # vertical bond: down from the first, up from the second
+            slots[r1, c1][2] = label
+            slots[r2, c2][0] = label
+    definition = []
+    for n, ((r1, c1), (r2, c2)) in enumerate(kept):
+        definition.append(f'T{r1}{c1}:b{n} @ T{r2}{c2}:b{n}')
+    # slot i of site (r, c) points outwards if the grid ends there
+    for r, c in sites:
+        outwards = [
+            slot for slot, is_outer in enumerate([r == 0, c == 0, r == num_rows - 1, c == num_cols - 1]) if is_outer
+        ]
+        if outwards:
+            slot = outwards[rng.integers(len(outwards))]
+            label = f'o{r}{c}'
+            slots[r, c][slot] = label
+            dim_of_label[label] = rng.choice(['chi', 'd', 'w'])
+            definition.append(f'T{r}{c}:{label} -> {label}')
+    tensors = ', '.join(f'T{r}{c}[{", ".join(label for label in slots[r, c] if label)}]' for r, c in sites)
+    dims = {symbol: [label for label, dim in dim_of_label.items() if dim == symbol] for symbol in ['chi', 'd', 'w']}
+    return lasy.PlanarDiagram(
+        tensors=tensors,
+        definition=', '.join(definition),
+        dims={symbol: labels for symbol, labels in dims.items() if labels},
+        **kwargs,
+    )
+
+
+def tree_as_nested_tuples(node):
+    """The nested tuples of tensor names for a node of a ContractionTree."""
+    if node.is_leaf:
+        return node.value
+    return tree_as_nested_tuples(node.left_child), tree_as_nested_tuples(node.right_child)
+
+
+def contraction_order_cost(diagram: lasy.PlanarDiagram, tree, dim_sizes: dict) -> float:
+    """Number of flops to contract `diagram` in the order `tree` (nested tuples of tensor names).
+
+    Each step costs the product of the dimensions of the legs of the result and of the contracted legs,
+    where the dimension of a leg is given by the size of its symbol in `dim_sizes`. Raises a ValueError
+    if one of the contractions is not planar.
+    """
+
+    def contract(node):
+        if isinstance(node, str):
+            names = {node}
+            labels = [f'{node}#{label}' for label in diagram.tensors[node].string_labels()]
+            return names, lasy.planar.TensorPlaceholder(labels, [str(dim) for dim in diagram.tensors[node].dims]), 0.0
+        names1, placeholder1, cost1 = contract(node[0])
+        names2, placeholder2, cost2 = contract(node[1])
+        legs1 = []
+        legs2 = []
+        for name1, label1, name2, label2 in diagram.definition:
+            if name2 is None:
+                continue
+            if name1 in names1 and name2 in names2:
+                legs1.append(f'{name1}#{label1}')
+                legs2.append(f'{name2}#{label2}')
+            elif name1 in names2 and name2 in names1:
+                legs1.append(f'{name2}#{label2}')
+                legs2.append(f'{name1}#{label1}')
+        result = lasy.planar_contraction(placeholder1, placeholder2, legs1, legs2)
+        # each dim is a single symbol, which is printed as e.g. 'chi^1'
+        step_dims = [dim_sizes[str(dim).split('^')[0]] for dim in result.dims]
+        for label in legs1:
+            step_dims.append(dim_sizes[str(placeholder1.dims[placeholder1.labels.index(label)]).split('^')[0]])
+        return names1 | names2, result, cost1 + cost2 + float(math.prod(step_dims))
+
+    return contract(tree)[2]
+
+
+def all_binary_trees(names: list[str]):
+    """All ways to contract the tensors `names` pairwise (up to exchanging the two operands of a contraction)."""
+    if len(names) == 1:
+        yield names[0]
+        return
+    first, others = names[0], names[1:]
+    for num_with_first in range(len(others)):
+        for n_idx in range(2 ** len(others)):
+            with_first = [name for k, name in enumerate(others) if n_idx >> k & 1]
+            if len(with_first) != num_with_first:
+                continue
+            rest = [name for name in others if name not in with_first]
+            for tree1 in all_binary_trees([first, *with_first]):
+                for tree2 in all_binary_trees(rest):
+                    yield tree1, tree2
+
+
+@pytest.mark.parametrize('dim_sizes', [None, dict(chi=64, d=2, w=5), dict(chi=8, d=16, w=4)])
+@pytest.mark.parametrize('seed', range(10))
+@pytest.mark.parametrize('num_rows, num_cols', [(2, 2), (2, 3), (3, 3)])
+def test_PlanarDiagram_greedy_generated(num_rows, num_cols, seed, dim_sizes, np_random):
+    definition_diagram = make_grid_diagram(num_rows, num_cols, seed, order='definition')
+    greedy_diagram = make_grid_diagram(num_rows, num_cols, seed, order='greedy', dim_sizes=dim_sizes)
+    # without dim_sizes, all dimensions are taken to have the same size
+    sizes = dim_sizes if dim_sizes is not None else dict(chi=1000, d=1000, w=1000)
+    num_tensors = num_rows * num_cols
+
+    greedy_cost = contraction_order_cost(greedy_diagram, tree_as_nested_tuples(greedy_diagram.order.root), sizes)
+    definition_cost = contraction_order_cost(
+        definition_diagram, tree_as_nested_tuples(definition_diagram.order.root), sizes
+    )
+    assert greedy_cost <= definition_cost * (1 + 1e-9)
+
+    if num_tensors <= 6:
+        # brute force over all orders, as a check of the cost of the greedy order
+        costs = []
+        for tree in all_binary_trees(sorted(greedy_diagram.tensors)):
+            try:
+                costs.append(contraction_order_cost(greedy_diagram, tree, sizes))
+            except ValueError:  # not planar
+                pass
+        assert greedy_cost >= min(costs) * (1 - 1e-9)
+
+    tensors = random_diagram_tensors(greedy_diagram, no_symmetry, [[0]], np_random)
+    result = greedy_diagram.evaluate(tensors)
+    expect = definition_diagram.evaluate(tensors)
+    assert lasy.planar.planar_almost_equal(result, expect)
+
+
+def test_PlanarDiagram_greedy_operand_orientation(np_random):
+    # contracting all legs of T with A is planar with A as the first operand, but `planar_contraction` rejects
+    # it with T as the first operand, which is the order of the definition. Greedy must still find it.
+    kwargs = dict(
+        tensors='T[b, a], A[o1, b, a, o2]',
+        definition='T:a @ A:a, T:b @ A:b, A:o1 -> o1, A:o2 -> o2',
+    )
+    greedy_diagram = lasy.PlanarDiagram(**kwargs, order='greedy')
+    assert tree_as_nested_tuples(greedy_diagram.order.root) == ('A', 'T')
+    reference = lasy.PlanarDiagram(**kwargs, order=('A', 'T'))
+    tensors = random_diagram_tensors(greedy_diagram, no_symmetry, [[0]], np_random)
+    assert lasy.planar.planar_almost_equal(greedy_diagram.evaluate(tensors), reference.evaluate(tensors))
+
+
+def test_PlanarDiagram_greedy_orientation_in_grid():
+    # in this diagram, the last legal contraction needs the swapped operands, so greedy used to fall back to the
+    # definition order, which is much more expensive
+    dim_sizes = dict(chi=64, d=2, w=5)
+    greedy_diagram = make_grid_diagram(3, 3, 3, order='greedy', dim_sizes=dim_sizes)
+    definition_diagram = make_grid_diagram(3, 3, 3, order='definition')
+    greedy_cost = contraction_order_cost(greedy_diagram, tree_as_nested_tuples(greedy_diagram.order.root), dim_sizes)
+    definition_cost = contraction_order_cost(
+        definition_diagram, tree_as_nested_tuples(definition_diagram.order.root), dim_sizes
+    )
+    assert greedy_cost < definition_cost / 10

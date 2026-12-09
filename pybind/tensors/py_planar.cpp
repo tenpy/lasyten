@@ -282,7 +282,8 @@ make_planar_diagram(py::object tensors,
                     py::object definition,
                     py::object dims,
                     py::object order,
-                    bool allow)
+                    bool allow,
+                    std::optional<std::map<std::string, float64>> dim_sizes)
 {
     std::vector<std::string> names;
     auto tens = parse_tensors_py(tensors, dims, &names);
@@ -290,18 +291,28 @@ make_planar_diagram(py::object tensors,
     if (tens.size() <= 1 || py::isinstance<py::str>(order)) {
         std::string order_str = py::isinstance<py::str>(order) ? py::cast<std::string>(order)
                                                                : std::string("definition");
-        return PlanarDiagram(std::move(tens), std::move(names), std::move(defn), order_str, allow);
+        return PlanarDiagram(std::move(tens),
+                             std::move(names),
+                             std::move(defn),
+                             order_str,
+                             allow,
+                             std::move(dim_sizes));
     }
     if (py::isinstance<ContractionTree>(order)) {
         return PlanarDiagram(std::move(tens),
                              std::move(names),
                              std::move(defn),
                              py::cast<ContractionTree>(order),
-                             allow);
+                             allow,
+                             std::move(dim_sizes));
     }
     auto tree = from_nested_containers_py(order);
-    return PlanarDiagram(
-      std::move(tens), std::move(names), std::move(defn), std::move(tree), allow);
+    return PlanarDiagram(std::move(tens),
+                         std::move(names),
+                         std::move(defn),
+                         std::move(tree),
+                         allow,
+                         std::move(dim_sizes));
 }
 
 PlanarDiagram
@@ -312,14 +323,16 @@ with_order(PlanarDiagram diag, py::object order)
                              std::move(diag.tensor_names_),
                              std::move(diag.definition),
                              py::cast<std::string>(order),
-                             diag.allow_multiple_charged_tensors);
+                             diag.allow_multiple_charged_tensors,
+                             std::move(diag.dim_sizes));
     }
     auto tree = parse_order_py(diag, order);
     return PlanarDiagram(std::move(diag.tensors),
                          std::move(diag.tensor_names_),
                          std::move(diag.definition),
                          std::move(tree),
-                         diag.allow_multiple_charged_tensors);
+                         diag.allow_multiple_charged_tensors,
+                         std::move(diag.dim_sizes));
 }
 
 py::dict
@@ -577,15 +590,21 @@ bind_tensors_planar(nb::module_& m)
                        py::object definition,
                        py::object dims,
                        py::object order,
-                       bool allow_multiple_charged_tensors) {
-               return make_planar_diagram(
-                 tensors, definition, dims, order, allow_multiple_charged_tensors);
+                       bool allow_multiple_charged_tensors,
+                       std::optional<std::map<std::string, float64>> dim_sizes) {
+               return make_planar_diagram(tensors,
+                                          definition,
+                                          dims,
+                                          order,
+                                          allow_multiple_charged_tensors,
+                                          std::move(dim_sizes));
            }),
            nb::arg("tensors"),
            nb::arg("definition"),
            nb::arg("dims").none() = nb::none(),
-           nb::arg("order") = "definition",
-           nb::arg("allow_multiple_charged_tensors") = false)
+           nb::arg("order") = "greedy",
+           nb::arg("allow_multiple_charged_tensors") = false,
+           nb::arg("dim_sizes").none() = nb::none())
       .def_prop_rw(
         "tensors",
         [](PlanarDiagram const& self) { return placeholder_map_to_dict(self); },
@@ -605,45 +624,53 @@ bind_tensors_planar(nb::module_& m)
       .def_rw("contraction_cost", &PlanarDiagram::contraction_cost)
       .def_prop_ro("tensor_names", &PlanarDiagram::tensor_names)
       .def_rw("allow_multiple_charged_tensors", &PlanarDiagram::allow_multiple_charged_tensors)
+      .def_rw("dim_sizes", &PlanarDiagram::dim_sizes)
       .def(
         "add_tensor",
         [](PlanarDiagram const& self,
            py::object tensor,
            py::object extra_definition,
            py::object extra_dims,
-           py::object order) {
+           py::object order,
+           std::optional<std::map<std::string, float64>> dim_sizes) {
             std::vector<std::string> names;
             auto extra = parse_tensors_py(tensor, extra_dims, &names);
             auto extra_def = parse_definition_py(extra_definition);
             if (py::isinstance<py::str>(order)) {
-                return self.add_tensor(
-                  std::move(extra), std::move(extra_def), py::cast<std::string>(order));
+                return self.add_tensor(std::move(extra),
+                                       std::move(extra_def),
+                                       py::cast<std::string>(order),
+                                       std::move(dim_sizes));
             }
-            auto tmp = self.add_tensor(std::move(extra), std::move(extra_def), "definition");
+            auto tmp = self.add_tensor(
+              std::move(extra), std::move(extra_def), "definition", std::move(dim_sizes));
             return with_order(std::move(tmp), order);
         },
         nb::arg("tensor"),
         nb::arg("extra_definition"),
         nb::arg("extra_dims").none() = nb::none(),
-        nb::arg("order") = "definition",
+        nb::arg("order") = "greedy",
+        nb::arg("dim_sizes").none() = nb::none(),
         DOC(lasyten, PlanarDiagram, add_tensor))
       .def(
         "remove_tensor",
         [](PlanarDiagram const& self,
            std::string name,
            py::object extra_definition,
-           py::object order) {
+           py::object order,
+           std::optional<std::map<std::string, float64>> dim_sizes) {
             auto extra_def = parse_definition_py(extra_definition);
             if (py::isinstance<py::str>(order)) {
                 return self.remove_tensor(
-                  name, std::move(extra_def), py::cast<std::string>(order));
+                  name, std::move(extra_def), py::cast<std::string>(order), std::move(dim_sizes));
             }
-            auto tmp = self.remove_tensor(name, extra_def, "definition");
+            auto tmp = self.remove_tensor(name, extra_def, "definition", std::move(dim_sizes));
             return with_order(std::move(tmp), order);
         },
         nb::arg("name"),
         nb::arg("extra_definition") = py::list(),
         nb::arg("order") = "greedy",
+        nb::arg("dim_sizes").none() = nb::none(),
         DOC(lasyten, PlanarDiagram, remove_tensor))
       .def(
         "evaluate",
@@ -660,6 +687,7 @@ bind_tensors_planar(nb::module_& m)
       .def("optimize_order",
            &PlanarDiagram::optimize_order,
            nb::arg("strategy"),
+           nb::arg("dim_sizes").none() = nb::none(),
            DOC(lasyten, PlanarDiagram, optimize_order))
       .def_static(
         "parse_definition",
