@@ -1,0 +1,10 @@
+- Real operators and couplings are now stored with real dtype if they are given as dense arrays:
+  :meth:`lasyten.models.Site.add_onsite_operator` and :meth:`lasyten.models.Coupling.from_dense_block` (and thus
+  the named couplings such as :func:`lasyten.models.spin_spin_coupling`) convert a complex array to real
+  dtype if all its imaginary parts are exactly zero, e.g. ``Sx``, ``Sz`` and ``Sx Sx + Sy Sy + Sz Sz`` of a
+  ``SpinSite`` (before: complex128, since ``Sy`` is complex). Pass ``dtype=Dtype.complex128`` to
+  ``from_dense_block`` to keep complex dtype. A :class:`~lasyten.tensors.SymmetricTensor` as input keeps its dtype, and
+  so do symmetries with complex topological data or without a real dense representation.
+  The identity blocks :meth:`lasyten.models.Site.identity_tensor` and :meth:`lasyten.models.Site.get_onsite_W_block`
+  are real as well (before: complex128). As a result, the MPO of a real Hamiltonian is real, which allows a real
+  MPS; contractions of a real MPO with a real MPS are faster. Addresses https://github.com/tenpy/lasyten/issues/349.
