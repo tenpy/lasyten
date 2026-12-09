@@ -122,8 +122,15 @@ init_axis_fields(Symmetry::Ptr& symmetry,
             throw std::invalid_argument(
               std::format("basis_perm length {} does not match dim {}", basis_perm->size(), dim));
         }
-        basis_perm_field = std::move(basis_perm);
-        inverse_basis_perm_field = inverse_permutation(*basis_perm_field);
+        // Identity is indistinguishable from "no custom perm"; keep nullopt so
+        // has_custom_basis_perm() stays false and LegPipe can skip combine_permutations.
+        if (is_identity_permutation(*basis_perm)) {
+            basis_perm_field = std::nullopt;
+            inverse_basis_perm_field = std::nullopt;
+        } else {
+            basis_perm_field = std::move(basis_perm);
+            inverse_basis_perm_field = inverse_permutation(*basis_perm_field);
+        }
     }
 }
 
@@ -185,6 +192,11 @@ axis_set_basis_perm(float64 dim,
         throw std::invalid_argument(
           std::format("basis_perm length {} does not match dim {}", basis_perm->size(), dim));
     }
+    if (is_identity_permutation(*basis_perm)) {
+        basis_perm_field = std::nullopt;
+        inverse_basis_perm_field = std::nullopt;
+        return;
+    }
     basis_perm_field = std::move(basis_perm);
     inverse_basis_perm_field = inverse_permutation(*basis_perm_field);
 }
@@ -217,6 +229,11 @@ axis_set_inverse_basis_perm(float64 dim,
     if (inverse_basis_perm->size() != dim_as_size(dim)) {
         throw std::invalid_argument(std::format(
           "inverse_basis_perm length {} does not match dim {}", inverse_basis_perm->size(), dim));
+    }
+    if (is_identity_permutation(*inverse_basis_perm)) {
+        basis_perm_field = std::nullopt;
+        inverse_basis_perm_field = std::nullopt;
+        return;
     }
     inverse_basis_perm_field = std::move(inverse_basis_perm);
     basis_perm_field = inverse_permutation(*inverse_basis_perm_field);
@@ -988,14 +1005,19 @@ namespace {
 [[nodiscard]] std::optional<std::vector<int64>>
 combined_basis_perm(std::vector<Leg> const& legs, bool combine_cstyle)
 {
-    bool any_custom = false;
+    // Absent or identity factor perms compose to the identity on the product
+    // space — keep nullopt so callers do not pay O(∏ dim) in combine_permutations.
+    bool any_nontrivial = false;
     for (auto const& leg : legs) {
-        if (leg.has_custom_basis_perm()) {
-            any_custom = true;
+        if (!leg.has_custom_basis_perm()) {
+            continue;
+        }
+        if (!is_identity_permutation(leg.basis_perm())) {
+            any_nontrivial = true;
             break;
         }
     }
-    if (!any_custom) {
+    if (!any_nontrivial) {
         return std::nullopt;
     }
     std::vector<std::vector<int64>> perms;
@@ -1423,6 +1445,12 @@ ElementarySpace::init_axis(std::optional<std::vector<int64>> basis_perm)
     if (basis_perm->size() != dim_as_size(Space::dim)) {
         throw std::invalid_argument(std::format(
           "basis_perm length {} does not match dim {}", basis_perm->size(), Space::dim));
+    }
+    // Store identity as absent; public basis_perm() still returns arange(dim).
+    if (is_identity_permutation(*basis_perm)) {
+        _basis_perm = std::nullopt;
+        _inverse_basis_perm = std::nullopt;
+        return;
     }
     _basis_perm = std::move(basis_perm);
     _inverse_basis_perm = inverse_permutation(*_basis_perm);
@@ -3985,6 +4013,22 @@ AbelianLegPipe::calc_basis_perm(std::vector<ElementarySpace::Ptr> const& legs,
     // ---
     // see the diagram in the docstring of the Python ``_calc_basis_perm``; we follow the path
     // parallel to ``pipe.basis_perm``: inverse of fusion, basis_perm of each leg, fusion, sort.
+    auto const fusion_perm =
+      fusion_outcomes_perm(legs, combine_cstyle, dim, multiplicities, block_ind_map);
+
+    // Identity factor perms: fused public order equals the unsorted product basis, so
+    // pipe.basis_perm is just the fusion/sort map.
+    bool any_nontrivial = false;
+    for (auto const& leg : legs) {
+        if (leg->has_custom_basis_perm() && !is_identity_permutation(leg->basis_perm())) {
+            any_nontrivial = true;
+            break;
+        }
+    }
+    if (!any_nontrivial) {
+        return fusion_perm;
+    }
+
     auto const num_legs = legs.size();
     std::vector<int64> legs_dims(num_legs);
     std::vector<std::vector<int64>> perms(num_legs);
@@ -4007,8 +4051,6 @@ AbelianLegPipe::calc_basis_perm(std::vector<ElementarySpace::Ptr> const& legs,
         combined[m] = flat;
     }
 
-    auto const fusion_perm =
-      fusion_outcomes_perm(legs, combine_cstyle, dim, multiplicities, block_ind_map);
     std::vector<int64> res(num_basis_states);
     for (std::size_t i = 0; i < num_basis_states; ++i) {
         res[i] = combined[static_cast<std::size_t>(fusion_perm[i])];

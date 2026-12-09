@@ -61,6 +61,17 @@ is_permutation(std::vector<int64> const& perm)
     return true;
 }
 
+bool
+is_identity_permutation(std::vector<int64> const& perm)
+{
+    for (std::size_t i = 0; i < perm.size(); ++i) {
+        if (perm[i] != static_cast<int64>(i)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 std::vector<int64>
 combine_permutations(std::vector<std::vector<int64>> const& perms, bool cstyle)
 {
