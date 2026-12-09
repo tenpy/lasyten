@@ -381,6 +381,17 @@ with_shape(const Blk& a, Shape s)
     return std::make_shared<Blk>(a.dtype(), std::move(s), a.bytes());
 }
 
+/// Reuse the caller's ``shared_ptr`` when it already owns an Eigen block; else copy metadata+data.
+BPtr
+alias_eigen_block(const BlockCPtr& a, const Blk& b)
+{
+    if (auto owned =
+          std::dynamic_pointer_cast<Blk>(std::const_pointer_cast<BlockBackend::Block>(a))) {
+        return owned;
+    }
+    return copy_of(b);
+}
+
 Scalar
 mk_scalar(BPtr b)
 {
@@ -2175,7 +2186,12 @@ EigenBlockBackend::block_from_numpy(const py::array& a,
 BlockPtr
 EigenBlockBackend::to_dtype(const BlockCPtr& a, Dtype dtype)
 {
-    return cast_copy(eb_ref(a), dtype);
+    const Blk& b = eb_ref(a);
+    if (b.dtype() == dtype) {
+        // Same dtype: alias ownership instead of copying the buffer (cast_copy always copied).
+        return alias_eigen_block(a, b);
+    }
+    return cast_copy(b, dtype);
 }
 
 BlockPtr
@@ -2352,6 +2368,9 @@ EigenBlockBackend::reshape(const BlockCPtr& a, const std::vector<int64>& shape)
                                         " into shape " + shape_str(shape));
         s[unknown] = b.numel() / known;
     }
+    if (s == b.shape()) {
+        return alias_eigen_block(a, b);
+    }
     return with_shape(b, std::move(s));
 }
 
@@ -2359,7 +2378,18 @@ BlockPtr
 EigenBlockBackend::permute_axes(const BlockCPtr& a, const std::vector<int64>& permutation)
 {
     const Blk& b = eb_ref(a);
-    return permute_copy(b, validate_permutation(permutation, b.ndim()));
+    auto const perm = validate_permutation(permutation, b.ndim());
+    bool identity = true;
+    for (size_t i = 0; i < perm.size(); ++i) {
+        if (perm[i] != static_cast<int64>(i)) {
+            identity = false;
+            break;
+        }
+    }
+    if (identity) {
+        return alias_eigen_block(a, b);
+    }
+    return permute_copy(b, perm);
 }
 
 BlockPtr

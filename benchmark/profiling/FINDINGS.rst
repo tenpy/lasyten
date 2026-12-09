@@ -29,8 +29,12 @@ fusion  ~4.0 µs    ~19% ``dgemm`` (+ copies) ~17% alloc; more time already in
 dominated, not GEMM. Fusion-tree matrix compose is a thin match + ``matrix_dot``.
 
 **After opt 2:** abelian ~4.2 µs vs fusion ~3.9 µs at dim 64 — gap essentially
-closed on map×map ``tdot``. Remaining difference is noise / residual alloc at
-this size (see opt 3).
+closed on map×map ``tdot``.
+
+**After opt 3:** abelian ~4.0 µs vs fusion ~3.9 µs; alloc leaves down vs the
+post-opt-2 profile (e.g. ``operator new`` ~2.5%→~1.7%, ``malloc`` ~2.1%→~1.1%
+on a long ``tdot_matrix`` sample). Multi-leg abelian ``tdot`` remains
+~2.0 ms/iter (GEMM/memory bound).
 
 ``tdot_multileg`` U(1) abelian vs fusion_tree
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -100,14 +104,19 @@ Optimization track record
      (fusion still ~3.9 µs).
    - Tests: full ``pytest tests/python_tests`` green (13295 passed).
 
-3. **Reduce abelian BlockPtr / allocation churn (pending)**
-   - Evidence (baseline): malloc/new/delete dominated abelian matrix leaves;
-     after opt 2 the map path is already near FTB, so further wins are smaller
-     on ``tdot_matrix`` but still help multi-leg / dtype conversion / temps in
-     the general worker.
-   - Idea: reuse scratch blocks, avoid redundant ``reshape``/``to_dtype``
-     copies when shapes/dtypes already match; fewer temporary ``shared_ptr``
-     block wrappers.
+3. **Reduce abelian BlockPtr / allocation churn (done)**
+   - Change:
+     - Eigen ``to_dtype`` / ``reshape`` / ``permute_axes`` alias the existing
+       block when dtype/shape/perm is already a no-op (previously
+       ``to_dtype`` always ``cast_copy``'d).
+     - Numpy ``to_dtype`` aliases on matching dtype.
+     - Map compose avoids cloning ``blocks`` vectors when dtypes already
+       match; use a hashed output key instead of ``std::map``.
+     - General compose skips ``permute_axes`` when the contraction perm is
+       identity (Eigen reshape still aliases matching shapes).
+   - Re-profile (``tdot_matrix`` u1 abelian eigen dim 64): ~4.2 µs → ~4.0 µs;
+     alloc leaf share reduced; fusion still ~3.9 µs. Multi-leg ~2.0 ms.
+   - Tests: full ``pytest tests/python_tests`` green (13295 passed).
 
 4. **TensorProduct / sector rebuild on combine (smaller than (1); open)**
    - After opt 1 this is a larger *relative* share of remaining combine time.
@@ -135,7 +144,7 @@ What not to chase first
 Suggested next experiments
 --------------------------
 
-1. Reduce abelian BlockPtr / allocation churn on compose (esp. general worker
-   and remaining map-path temps).
+1. TensorProduct / sector rebuild on combine (item 4) — now a larger relative
+   share of remaining FTB ``combine_legs`` time after opt 1.
 2. Optionally re-link with threaded MKL and re-run nosym / large-dim ``tdot``
    for a fair BLAS baseline.

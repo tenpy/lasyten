@@ -1383,15 +1383,22 @@ abelian_compose_maps(AbelianBackend& self,
           self.zero_data(new_codomain, new_domain, res_dtype, a_data->device));
     }
 
-    auto a_blocks = a_data->blocks;
-    auto b_blocks = b_data->blocks;
+    // Avoid cloning the BlockPtr vectors when dtypes already match (common case).
+    std::vector<BlockBackend::BlockPtr> a_blocks_storage;
+    std::vector<BlockBackend::BlockPtr> b_blocks_storage;
+    std::vector<BlockBackend::BlockPtr> const* a_blocks = &a_data->blocks;
+    std::vector<BlockBackend::BlockPtr> const* b_blocks = &b_data->blocks;
     if (a_data->dtype != res_dtype) {
-        for (auto& B : a_blocks)
+        a_blocks_storage = a_data->blocks;
+        for (auto& B : a_blocks_storage)
             B = bb.to_dtype(B, res_dtype);
+        a_blocks = &a_blocks_storage;
     }
     if (b_data->dtype != res_dtype) {
-        for (auto& B : b_blocks)
+        b_blocks_storage = b_data->blocks;
+        for (auto& B : b_blocks_storage)
             B = bb.to_dtype(B, res_dtype);
+        b_blocks = &b_blocks_storage;
     }
 
     auto const& a_bi = a_data->block_inds;
@@ -1402,9 +1409,17 @@ abelian_compose_maps(AbelianBackend& self,
         b_rows_by_contr[b_bi(j, 0)].push_back(j);
     }
 
-    std::map<std::pair<int64, int64>, std::size_t> out_index;
+    std::unordered_map<int64, std::size_t> out_index;
+    out_index.reserve(std::min(a_bi.nrows(), b_bi.nrows()) * 2 + 1);
     std::vector<BlockBackend::BlockPtr> res_blocks;
     std::vector<std::vector<int64>> res_rows;
+    res_blocks.reserve(std::min(a_bi.nrows(), b_bi.nrows()));
+    res_rows.reserve(std::min(a_bi.nrows(), b_bi.nrows()));
+
+    auto pack_key = [](int64 left, int64 right) -> int64 {
+        // Sector indices are small non-negative; pack into one key for the hash map.
+        return (left << 32) ^ right;
+    };
 
     for (std::size_t i = 0; i < a_bi.nrows(); ++i) {
         auto bit = b_rows_by_contr.find(a_bi(i, 1));
@@ -1414,8 +1429,8 @@ abelian_compose_maps(AbelianBackend& self,
         auto const left = a_bi(i, 0);
         for (std::size_t j : bit->second) {
             auto const right = b_bi(j, 1);
-            auto key = std::make_pair(left, right);
-            auto block = bb.matrix_dot(a_blocks[i], b_blocks[j]);
+            auto const key = pack_key(left, right);
+            auto block = bb.matrix_dot((*a_blocks)[i], (*b_blocks)[j]);
             auto it = out_index.find(key);
             if (it == out_index.end()) {
                 out_index.emplace(key, res_blocks.size());
@@ -1449,14 +1464,17 @@ abelian_compose_worker(AbelianBackend& self,
         return AbelianBackend::unwrap(
           self.zero_data(new_codomain, new_domain, res_dtype, a_data->device));
 
-    auto a_blocks = a_data->blocks;
-    auto b_blocks = b_data->blocks;
-    if (a_dtype != res_dtype)
+    std::vector<BlockBackend::BlockPtr> a_blocks = a_data->blocks;
+    std::vector<BlockBackend::BlockPtr> b_blocks = b_data->blocks;
+    // to_dtype aliases when the dtype already matches (Eigen); still no-op assign then.
+    if (a_dtype != res_dtype) {
         for (auto& B : a_blocks)
             B = bb.to_dtype(B, res_dtype);
-    if (b_dtype != res_dtype)
+    }
+    if (b_dtype != res_dtype) {
         for (auto& B : b_blocks)
             B = bb.to_dtype(B, res_dtype);
+    }
 
     int64 num_contr = static_cast<int64>(contr_spaces.size());
     auto [a_block_inds_keep, a_contr_bi] =
@@ -1537,6 +1555,15 @@ abelian_compose_worker(AbelianBackend& self,
         b_shape_keep.emplace_back(sh.begin() + num_contr, sh.end());
     }
 
+    auto is_identity_perm = [](std::vector<int64> const& perm) {
+        for (std::size_t i = 0; i < perm.size(); ++i) {
+            if (perm[i] != static_cast<int64>(i)) {
+                return false;
+            }
+        }
+        return true;
+    };
+
     if (new_codomain->num_factors == 0) {
         for (auto& grp : a_blocks_g)
             for (auto& B : grp)
@@ -1546,6 +1573,7 @@ abelian_compose_worker(AbelianBackend& self,
             int64 prod = 1;
             for (auto s : a_shape_keep[g])
                 prod *= s;
+            // Eigen reshape aliases when the resolved shape already matches.
             for (auto& B : a_blocks_g[g])
                 B = bb.reshape(B, { prod, -1 });
         }
@@ -1554,21 +1582,23 @@ abelian_compose_worker(AbelianBackend& self,
         std::vector<int64> perm;
         for (int64 p = num_contr - 1; p >= 0; --p)
             perm.push_back(p);
+        bool const id = is_identity_perm(perm);
         for (auto& grp : b_blocks_g)
             for (auto& B : grp)
-                B = bb.reshape(bb.permute_axes(B, perm), { -1 });
+                B = bb.reshape(id ? B : bb.permute_axes(B, perm), { -1 });
     } else {
         std::vector<int64> perm;
         for (int64 p = num_contr - 1; p >= 0; --p)
             perm.push_back(p);
         for (int64 p = num_contr; p < num_contr + new_domain->num_factors; ++p)
             perm.push_back(p);
+        bool const id = is_identity_perm(perm);
         for (std::size_t g = 0; g < b_blocks_g.size(); ++g) {
             int64 prod = 1;
             for (auto s : b_shape_keep[g])
                 prod *= s;
             for (auto& B : b_blocks_g[g])
-                B = bb.reshape(bb.permute_axes(B, perm), { -1, prod });
+                B = bb.reshape(id ? B : bb.permute_axes(B, perm), { -1, prod });
         }
     }
 
