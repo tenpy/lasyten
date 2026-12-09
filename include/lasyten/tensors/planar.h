@@ -228,7 +228,8 @@ class ContractionTree
 /// The contraction order is determined during the instantiation, by default with the cheap greedy
 /// search described for `order`. The intended use case is to create instances of planar diagrams
 /// on module level, such that the instantiation happens at import time. For full control, e.g. in
-/// performance-critical code, hard-code the order.
+/// performance-critical code, hard-code the order. The greedy search is a heuristic and can be
+/// more expensive than a hand-written order, see the limitations described for `order`.
 ///
 /// It is possible to use a planar diagram for creating a new one by adding or removing a tensor,
 /// see `add_tensor` and `remove_tensor`, respectively.
@@ -276,6 +277,26 @@ class ContractionTree
 /// `definition` is kept unless the greedy order is strictly cheaper. Costs are dense flop counts
 /// computed from `dims`. They are compared using `dim_sizes` or, if not given, as if all
 /// dimensions were equal and large.
+///
+/// The greedy search is a heuristic, it does not find the cheapest order in general: each step
+/// only looks at the next contraction, not at the cost of the later ones. For the 23 fixed
+/// planar diagrams of TeNPy (effective Hamiltonians, environments, MPS contractions) it finds
+/// the hand-written order, or one of the same cost (up to lower-order terms), at the typical
+/// sizes the hand-written orders were chosen for (``chi >> d, w``) if `dim_sizes` are given,
+/// and is cheaper for a few diagrams with ``w > d``. It can be *more* expensive for the matvec
+/// of the two-site effective Hamiltonian (``TwoSiteH.matvec``): by up to a factor 1.9 with
+/// `dim_sizes` for ``d = 3, 4`` and ``w >= 16`` (it contracts the two MPO tensors with each
+/// other first), and by a factor 1.4 to 4.5 without `dim_sizes`, where all sizes are equal and
+/// the contraction of the left environment with an MPO tensor ties with the contraction with
+/// the wavefunction and is chosen because it comes first in the `definition`. In both cases it
+/// is still orders of magnitude cheaper than the order of the `definition`. A few more diagrams
+/// are up to 1.4 times (``ZeroSiteH.matvec``: up to 4 times) more expensive for very small
+/// ``chi`` and large ``w`` (``chi <= 16, w >= 16``). The greedy order also does not control the
+/// layout of the legs of the result, which can differ from the hand-written order. TeNPy
+/// therefore keeps explicit, hard-coded orders for its fixed diagrams (and guards them with a
+/// test that compares them to the greedy order). In performance-critical code, check the
+/// `contraction_cost` of the diagram, compare it to ``order='definition'`` and to a
+/// hand-written order, and hard-code the order if it is cheaper.
 /// @param dim_sizes A typical numeric size for each dimension symbol used in `dims`, e.g.
 /// ``dict(chi=256, d=2, w=5)``. Only used to choose the contraction order via ``'greedy'``;
 /// `contraction_cost` is still given in terms of the symbols. Needs a size for every symbol in
@@ -514,7 +535,9 @@ class PlanarDiagram
 /// @warning Instantiating a `PlanarDiagram` runs the greedy search for the contraction order,
 ///     which is cheap for small diagrams. Make sure to either hard-code the order, or make the
 ///     planar diagram instance as early as possible, e.g., as a *class* variable of the parent
-///     class instead of during its construction.
+///     class instead of during its construction. The greedy order is not always the cheapest
+///     (see the limitations described for `PlanarDiagram`); hard-code the order of the diagram
+///     of a performance-critical operator.
 ///
 /// @param op_diagram The diagram that defines the operator (without acting on a vector).
 /// @param matvec_diagram The diagram that defines the action of the operator on a vector. Must

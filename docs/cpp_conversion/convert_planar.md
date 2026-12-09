@@ -30,7 +30,7 @@ C++ declaration order is not Python source order (`ContractionTree` is used by `
 - Dual `Tensor` / `TensorPlaceholder` overloads (`evaluate`, `_do_contractions`, `planar_contraction`, `planar_partial_trace`): paired C++ overloads; pybind dispatches on type.
 - `evaluate` / `planar_contraction` / `planar_partial_trace` may return a scalar (`compose` / `partial_trace` already return `std::variant<TensorPtr, BlockBackend::Scalar>`).
 - Diagram `definition`: `std::vector<std::tuple<std::string, std::string, std::optional<std::string>, std::string>>`. Flexible `str | dict | nested tuples` parsing is in pybind.
-- `optimize_order('optimal')` stays `NotImplementedError`. `optimize_order('greedy')` compares step costs as numbers (default: all dimension symbols 1000, or `dim_sizes`) and keeps the definition order unless greedy is strictly cheaper.
+- `optimize_order('optimal')` stays `NotImplementedError`. `optimize_order('greedy')` compares step costs as numbers (default: all dimension symbols 1000, or `dim_sizes`) and keeps the definition order unless greedy is strictly cheaper. The greedy order is a one-step heuristic and can be costlier than a hand-written order (TeNPy's `TwoSiteH.matvec`: up to 1.9x with `dim_sizes` for `d = 3, 4`, `w >= 16`; 1.4-4.5x without), see the limitations in the `PlanarDiagram` docstring; TeNPy keeps explicit orders for its fixed diagrams.
 - Preserve original Python docstrings on all public pybind11 bindings.
 - Python `assert` sites that tests catch (`verify_diagram`, `parse_leg_bipartition`) raise `AssertionError` via `PyErr_SetString`, not `ValueError`.
 - `PlanarDiagram::tensor_names()` returns `std::vector<std::string> const&` so range constructors do not bind iterators from two temporaries.

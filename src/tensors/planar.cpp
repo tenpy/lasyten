@@ -1441,6 +1441,14 @@ PlanarDiagram::optimize_order(std::string const& strategy,
             }
         }
     };
+    // Choose the pair whose result is smallest relative to its two operands, ties by the cost of
+    // the step and then by the position in the definition. This looks at one step only, so the
+    // order is not always the cheapest. Known cases (checked against the hand-written orders of
+    // the fixed diagrams of TeNPy): TwoSiteH.matvec is up to 1.9x more expensive with `dim_sizes`
+    // (d = 3, 4, w >= 16: the relative growth of `W0 @ W1` is smallest, but the merged tensor
+    // makes all later steps more expensive) and 1.4x to 4.5x more expensive without `dim_sizes`
+    // (`Lp @ W0` ties with `Lp @ theta` if all sizes are equal and comes first in the
+    // definition). TeNPy therefore keeps explicit orders for its fixed diagrams.
     auto is_better = [](Candidate const& x, Candidate const& y) {
         if (std::abs(x.growth - y.growth) > GREEDY_LOG_TOL) {
             return x.growth < y.growth;
@@ -1494,6 +1502,8 @@ PlanarDiagram::optimize_order(std::string const& strategy,
 
     // Safeguard: keep the definition order unless the greedy order is strictly cheaper.
     // This is also what makes the result the same as the definition order if all steps tie.
+    // It only compares with the definition order: a greedy order that is cheaper than the
+    // definition order but more expensive than some other order is returned.
     auto definition_tree = parse_order("definition");
     std::vector<float64> definition_step_costs;
     try {

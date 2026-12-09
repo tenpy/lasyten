@@ -60,7 +60,9 @@ class PlanarLinearOperator(_PlanarLinearOperator):
         Instantiating a :class:`PlanarDiagram` runs the greedy search for the contraction order,
         which is cheap for small diagrams. Make sure to either hard-code the order, or make the
         planar diagram instance as early as possible, e.g., as a *class* variable of the parent
-        class instead of during its ``__init__``.
+        class instead of during its ``__init__``. The greedy order is not always the cheapest
+        (see the limitations described for :class:`PlanarDiagram`); hard-code the order of the
+        diagram of a performance-critical operator.
 
     Parameters
     ----------
