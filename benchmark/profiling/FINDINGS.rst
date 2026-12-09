@@ -25,9 +25,12 @@ abelian ~7.8 µs    ~11% ``dgemm``            ~26% malloc/new/delete; ~2% ``ab
 fusion  ~4.0 µs    ~19% ``dgemm`` (+ copies) ~17% alloc; more time already in GEMM
 ======= ========== ========================= ==================================
 
-Abelian is slower here because **bookkeeping and BlockPtr churn** dominate, not
-GEMM. Fusion-tree matrix compose is a thin sorted match + ``matrix_dot``, so a
-larger share of the same physical products shows up as MKL.
+**Before:** abelian was slower because **bookkeeping and BlockPtr churn**
+dominated, not GEMM. Fusion-tree matrix compose is a thin match + ``matrix_dot``.
+
+**After opt 2:** abelian ~4.2 µs vs fusion ~3.9 µs at dim 64 — gap essentially
+closed on map×map ``tdot``. Remaining difference is noise / residual alloc at
+this size (see opt 3).
 
 ``tdot_multileg`` U(1) abelian vs fusion_tree
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -84,21 +87,27 @@ Optimization track record
      ~3.8 µs; ``combine_permutations`` 83% → 0%.
    - Tests: full ``pytest tests/python_tests`` green (13295 passed).
 
-2. **Abelian 1+1 ``compose`` fast path (pending)**
-   - Evidence: abelian matrix ``tdot`` ~2× slower than FTB at dim 64 in
-     baseline (~7.8 µs vs ~4.0 µs); alloc ~26% vs FTB’s thinner path; multi-leg
-     ``tdot`` is already GEMM-bound and similar for both backends.
-   - Idea: special-case ``AbelianBackend::compose`` when each tensor is a
-     single contracted leg (map×map), mirroring FTB’s
-     ``iter_common_sorted_1d`` + ``matrix_dot`` without pack/lexsort/group/
-     reshape in ``abelian_compose_worker``.
+2. **Abelian 1+1 ``compose`` fast path (done)**
+   - Change: ``AbelianBackend::compose`` dispatches map×map (1 codomain + 1
+     domain each) to ``abelian_compose_maps``: hash-match ``a[:,1]`` with
+     ``b[:,0]``, ``matrix_dot``, accumulate duplicate ``(cod,dom)`` keys,
+     lexsort via ``AbelianBackendData``. Keep general ``abelian_compose_worker``
+     for multi-leg / partial compose.
+   - Caveat: abelian ``block_inds`` are ``lexsort(.T)``-sorted (last column
+     primary), so ``b[:,0]`` is **not** sorted — do not use
+     ``iter_common_sorted_1d`` here (that bug failed QR/SVD isometry checks).
+   - Re-profile (``tdot_matrix`` u1 eigen dim 64): abelian ~7.8 µs → ~4.2 µs
+     (fusion still ~3.9 µs).
+   - Tests: full ``pytest tests/python_tests`` green (13295 passed).
 
 3. **Reduce abelian BlockPtr / allocation churn (pending)**
-   - Evidence: malloc/new/delete dominate abelian matrix leaves more than
-     ``abelian_compose_worker`` itself.
+   - Evidence (baseline): malloc/new/delete dominated abelian matrix leaves;
+     after opt 2 the map path is already near FTB, so further wins are smaller
+     on ``tdot_matrix`` but still help multi-leg / dtype conversion / temps in
+     the general worker.
    - Idea: reuse scratch blocks, avoid redundant ``reshape``/``to_dtype``
      copies when shapes/dtypes already match; fewer temporary ``shared_ptr``
-     block wrappers in the compose worker.
+     block wrappers.
 
 4. **TensorProduct / sector rebuild on combine (smaller than (1); open)**
    - After opt 1 this is a larger *relative* share of remaining combine time.
@@ -126,8 +135,7 @@ What not to chase first
 Suggested next experiments
 --------------------------
 
-1. Prototype abelian map×map compose fast path; compare ``tdot_matrix`` abelian
-   vs fusion_tree flamegraphs and wall times.
-2. Reduce abelian BlockPtr / allocation churn on the compose path.
-3. Optionally re-link with threaded MKL and re-run nosym / large-dim ``tdot``
+1. Reduce abelian BlockPtr / allocation churn on compose (esp. general worker
+   and remaining map-path temps).
+2. Optionally re-link with threaded MKL and re-run nosym / large-dim ``tdot``
    for a fair BLAS baseline.

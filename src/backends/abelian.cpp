@@ -24,6 +24,7 @@
 #include <tenpy_hdf5/constants.h>
 #include <tenpy_hdf5/h5_ops.h>
 #include <typeinfo>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -1359,22 +1360,78 @@ AbelianBackend::combine_legs(TensorCPtr tensor,
     return wrap(make_data(dt, t_data->device, std::move(res_blocks), res_block_inds, true));
 }
 
-TensorBackend::DataPtr
-AbelianBackend::compose(SymmetricTensorCPtr a, SymmetricTensorCPtr b)
-{
-    if (a->num_codomain_legs() == 0 && b->num_domain_legs() == 0) {
-        // Python returns a Scalar here; wrap as 0-leg data with one scalar block.
-        auto s = inner(a, b, false);
-        auto block = scalar_block_of(*block_backend, s);
-        return wrap(
-          make_data(a->dtype, data_from_tensor(a)->device, { block }, zeros_i64(1, 0), true));
-    }
-    if (a->num_domain_legs() == 0)
-        return _compose_no_contraction(a, b);
-    return _compose_worker(a, b);
-}
-
 namespace {
+
+/// Map×map compose: single contracted leg on each side, blocks already matrices.
+///
+/// Match ``a[:,1]`` (a domain) with ``b[:,0]`` (b codomain) and ``matrix_dot``.
+/// Abelian ``block_inds`` are ``lexsort(.T)``-sorted (last column primary), so
+/// ``b[:,0]`` is *not* sorted — do not use ``iter_common_sorted_1d`` here.
+/// Accumulate when several contracted sectors contribute to the same
+/// ``(cod_i, dom_k)``.
+AbelianBackendData::Ptr
+abelian_compose_maps(AbelianBackend& self,
+                     AbelianBackendData::Ptr a_data,
+                     AbelianBackendData::Ptr b_data,
+                     TensorProduct::Ptr new_codomain,
+                     TensorProduct::Ptr new_domain)
+{
+    auto& bb = *self.block_backend;
+    Dtype res_dtype = dtype::common({ a_data->dtype, b_data->dtype });
+    if (a_data->blocks.empty() || b_data->blocks.empty()) {
+        return AbelianBackend::unwrap(
+          self.zero_data(new_codomain, new_domain, res_dtype, a_data->device));
+    }
+
+    auto a_blocks = a_data->blocks;
+    auto b_blocks = b_data->blocks;
+    if (a_data->dtype != res_dtype) {
+        for (auto& B : a_blocks)
+            B = bb.to_dtype(B, res_dtype);
+    }
+    if (b_data->dtype != res_dtype) {
+        for (auto& B : b_blocks)
+            B = bb.to_dtype(B, res_dtype);
+    }
+
+    auto const& a_bi = a_data->block_inds;
+    auto const& b_bi = b_data->block_inds;
+    std::unordered_map<int64, std::vector<std::size_t>> b_rows_by_contr;
+    b_rows_by_contr.reserve(b_bi.nrows() * 2 + 1);
+    for (std::size_t j = 0; j < b_bi.nrows(); ++j) {
+        b_rows_by_contr[b_bi(j, 0)].push_back(j);
+    }
+
+    std::map<std::pair<int64, int64>, std::size_t> out_index;
+    std::vector<BlockBackend::BlockPtr> res_blocks;
+    std::vector<std::vector<int64>> res_rows;
+
+    for (std::size_t i = 0; i < a_bi.nrows(); ++i) {
+        auto bit = b_rows_by_contr.find(a_bi(i, 1));
+        if (bit == b_rows_by_contr.end()) {
+            continue;
+        }
+        auto const left = a_bi(i, 0);
+        for (std::size_t j : bit->second) {
+            auto const right = b_bi(j, 1);
+            auto key = std::make_pair(left, right);
+            auto block = bb.matrix_dot(a_blocks[i], b_blocks[j]);
+            auto it = out_index.find(key);
+            if (it == out_index.end()) {
+                out_index.emplace(key, res_blocks.size());
+                res_blocks.push_back(std::move(block));
+                res_rows.push_back({ left, right });
+            } else {
+                res_blocks[it->second] = (*res_blocks[it->second]) + (*block);
+            }
+        }
+    }
+
+    BlockInds block_inds = res_rows.empty() ? zeros_i64(0, 2) : BlockInds::from_rows(res_rows);
+    // Lexsort via AbelianBackendData ctor (is_sorted=false).
+    return make_data(
+      res_dtype, a_data->device, std::move(res_blocks), std::move(block_inds), false);
+}
 
 AbelianBackendData::Ptr
 abelian_compose_worker(AbelianBackend& self,
@@ -1603,6 +1660,27 @@ abelian_compose_worker(AbelianBackend& self,
 }
 
 } // namespace
+
+TensorBackend::DataPtr
+AbelianBackend::compose(SymmetricTensorCPtr a, SymmetricTensorCPtr b)
+{
+    if (a->num_codomain_legs() == 0 && b->num_domain_legs() == 0) {
+        // Python returns a Scalar here; wrap as 0-leg data with one scalar block.
+        auto s = inner(a, b, false);
+        auto block = scalar_block_of(*block_backend, s);
+        return wrap(
+          make_data(a->dtype, data_from_tensor(a)->device, { block }, zeros_i64(1, 0), true));
+    }
+    if (a->num_domain_legs() == 0)
+        return _compose_no_contraction(a, b);
+    // Fast path: single contracted leg each side (map×map); blocks are already matrices.
+    if (a->num_codomain_legs() == 1 && a->num_domain_legs() == 1 && b->num_codomain_legs() == 1 &&
+        b->num_domain_legs() == 1) {
+        return wrap(abelian_compose_maps(
+          *this, data_from_tensor(a), data_from_tensor(b), a->codomain, b->domain));
+    }
+    return _compose_worker(a, b);
+}
 
 TensorBackend::DataPtr
 AbelianBackend::_compose_worker(SymmetricTensorCPtr a, SymmetricTensorCPtr b)
