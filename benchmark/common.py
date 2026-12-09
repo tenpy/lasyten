@@ -397,14 +397,18 @@ def _read_cmake_cache(cache_path: Path) -> dict[str, str]:
 
 
 def _guess_cmake_cache_paths() -> list[Path]:
-    """Candidate CMakeCache.txt locations for an editable / in-tree build."""
+    """Candidate CMakeCache.txt locations for an editable / in-tree build.
+
+    Prefer the newest existing cache so a Release tree under ``build/release``
+    wins over an older Debug ``build/CMakeCache.txt`` (and vice versa).
+    """
     candidates: list[Path] = []
     # Repo root next to the installed/editable ``lasyten`` package.
     pkg_root = Path(lasy.__file__).resolve().parent.parent
-    candidates.append(pkg_root / 'build' / 'CMakeCache.txt')
-    # Current working directory (when launching from the repo).
-    candidates.append(Path.cwd() / 'build' / 'CMakeCache.txt')
-    # Deduplicate while preserving order.
+    for root in (pkg_root, Path.cwd()):
+        candidates.append(root / 'build' / 'CMakeCache.txt')
+        candidates.append(root / 'build' / 'release' / 'CMakeCache.txt')
+    # Deduplicate, then newest mtime first among paths that exist.
     seen: set[Path] = set()
     unique: list[Path] = []
     for path in candidates:
@@ -412,7 +416,10 @@ def _guess_cmake_cache_paths() -> list[Path]:
             continue
         seen.add(path)
         unique.append(path)
-    return unique
+    existing = [p for p in unique if p.is_file()]
+    existing.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    missing = [p for p in unique if not p.is_file()]
+    return existing + missing
 
 
 def collect_compile_info() -> dict[str, Any]:
