@@ -603,7 +603,10 @@ Site::add_onsite_operator(std::string const& name,
         }
     } else if (is_diagonal.has_value() && *is_diagonal) {
         py::object block = op.attr("copy")();
-        auto block_ptr = backend->block_backend->as_block(block, std::nullopt, default_device);
+        auto block_ptr = _real_if_exactly_real_block(
+          backend->block_backend->as_block(block, std::nullopt, default_device),
+          *backend->block_backend,
+          *symmetry());
         tensor_op = DiagonalTensor::from_dense_block(block_ptr,
                                                      leg,
                                                      backend,
@@ -614,7 +617,12 @@ Site::add_onsite_operator(std::string const& name,
                                                      understood_braiding);
     } else {
         py::object block = op.attr("copy")();
-        auto block_ptr = backend->block_backend->as_block(block, std::nullopt, default_device);
+        // Operators such as Sx = (Sp + Sm) / 2 are complex only because they were built together
+        // with Sy. Real operators give real MPOs, which are much cheaper.
+        auto block_ptr = _real_if_exactly_real_block(
+          backend->block_backend->as_block(block, std::nullopt, default_device),
+          *backend->block_backend,
+          *symmetry());
         auto tp = product_of_leg(leg);
         tensor_op = SymmetricTensor::from_dense_block(block_ptr,
                                                       tp,
