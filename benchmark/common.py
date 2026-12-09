@@ -408,6 +408,7 @@ def _guess_cmake_cache_paths() -> list[Path]:
     for root in (pkg_root, Path.cwd()):
         candidates.append(root / 'build' / 'CMakeCache.txt')
         candidates.append(root / 'build' / 'release' / 'CMakeCache.txt')
+        candidates.append(root / 'build' / 'profile' / 'CMakeCache.txt')
     # Deduplicate, then newest mtime first among paths that exist.
     seen: set[Path] = set()
     unique: list[Path] = []
