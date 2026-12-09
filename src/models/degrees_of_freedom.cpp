@@ -44,6 +44,13 @@ namespace lasyten {
 
 namespace {
 
+/// The dtype of identity operators and identity blocks: real, unless the symmetry demands complex.
+Dtype
+identity_dtype(Symmetry::Ptr const& symmetry)
+{
+    return symmetry->has_complex_topological_data ? Dtype::Complex128 : Dtype::Float64;
+}
+
 int64
 py_object_to_int64(py::handle obj)
 {
@@ -382,7 +389,7 @@ Site::Site(ElementarySpace::Ptr leg,
     check_state_labels(
       this->state_labels, static_cast<int64>(dim()), this->symmetry()->can_be_dropped());
     auto const sym = leg_symmetry(this->leg);
-    Dtype id_dtype = sym->has_complex_topological_data ? Dtype::Complex128 : Dtype::Float64;
+    Dtype id_dtype = identity_dtype(sym);
     // Identity / DiagonalTensor are not defined on pipes (e.g. GroupedSite AbelianLegPipe).
     if (this->leg && this->leg->is_pipe()) {
         auto tp = product_of_leg(this->leg);
@@ -543,7 +550,7 @@ Site::change_leg(ElementarySpace::Ptr new_leg)
     }
 
     auto const sym = leg_symmetry(leg);
-    Dtype id_dtype = sym->has_complex_topological_data ? Dtype::Complex128 : Dtype::Float64;
+    Dtype id_dtype = identity_dtype(sym);
     if (leg && leg->is_pipe()) {
         auto tp = product_of_leg(leg);
         add_onsite_operator(
@@ -802,7 +809,8 @@ SymmetricTensorPtr
 Site::identity_tensor(ElementarySpace::Ptr w, bool overbraid)
 {
     auto co_domain = product_of_legs(std::vector<Leg::Ptr>{ leg, std::move(w) });
-    auto tensor = SymmetricTensor::from_eye(co_domain, backend, LegLabelList{ "p", "w" });
+    auto tensor = SymmetricTensor::from_eye(
+      co_domain, backend, LegLabelList{ "p", "w" }, identity_dtype(symmetry()));
     auto permuted = permute_legs(tensor,
                                  std::vector<LegRef>{ "w", "p" },
                                  std::vector<LegRef>{ "p*", "w*" },
@@ -820,8 +828,10 @@ Site::get_onsite_W_block(std::string const& opname,
                          std::string const& wR_label)
 {
     auto op = std::const_pointer_cast<Tensor>(TensorCPtr{ get_op(opname) })->as_SymmetricTensor();
-    auto id_w = SymmetricTensor::from_eye(
-      product_of_legs(std::vector<Leg::Ptr>{ std::move(w) }), backend, LegLabelList{ "w" });
+    auto id_w = SymmetricTensor::from_eye(product_of_legs(std::vector<Leg::Ptr>{ std::move(w) }),
+                                          backend,
+                                          LegLabelList{ "w" },
+                                          identity_dtype(symmetry()));
     auto tensor = outer(op, id_w);
     auto permuted = permute_legs(tensor,
                                  std::vector<LegRef>{ "w", "p" },
