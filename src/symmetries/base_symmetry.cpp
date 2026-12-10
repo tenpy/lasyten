@@ -386,6 +386,15 @@ BaseSymmetry::dual_sectors(SectorArray const& sectors) const
     return out;
 }
 
+SectorArray
+BaseSymmetry::shift_sectors(SectorArray const& sectors, std::vector<int64> const& /*dx*/) const
+{
+    if (!trivial_shift) {
+        throw std::runtime_error("BaseSymmetry::shift_sectors should be implemented in subclass");
+    }
+    return sectors;
+}
+
 int64
 BaseSymmetry::frobenius_schur(Sector a) const
 {

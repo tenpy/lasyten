@@ -251,6 +251,11 @@ class BaseSymmetry : public std::enable_shared_from_this<BaseSymmetry>
     ///
     /// subclasses my override this.
     virtual SectorArray dual_sectors(SectorArray const& sectors) const;
+    /// Map sectors under a spatial translation by `dx` (one entry per lattice dimension).
+    ///
+    /// Identity if `trivial_shift`; symmetries with non-trivial shift must override this.
+    virtual SectorArray shift_sectors(SectorArray const& sectors,
+                                      std::vector<int64> const& dx) const;
     /// The Frobenius Schur indicator of a sector.
     virtual int64 frobenius_schur(Sector a) const;
     /// The quantum dimension ``Tr(id_a)`` of a sector

@@ -260,6 +260,11 @@ bind_base_symmetry(nb::module_& m)
            &BaseSymmetry::dual_sectors,
            nb::arg("sectors"),
            DOC(lasyten, BaseSymmetry, dual_sectors))
+      .def("shift_sectors",
+           &BaseSymmetry::shift_sectors,
+           nb::arg("sectors"),
+           nb::arg("dx"),
+           DOC(lasyten, BaseSymmetry, shift_sectors))
       .def("frobenius_schur",
            &BaseSymmetry::frobenius_schur,
            nb::arg("a"),

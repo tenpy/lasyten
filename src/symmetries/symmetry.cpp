@@ -414,6 +414,29 @@ Symmetry::dual_sectors(SectorArray const& sectors) const
     return res;
 }
 
+SectorArray
+Symmetry::shift_sectors(SectorArray const& sectors, std::vector<int64> const& dx) const
+{
+    if (trivial_shift) {
+        return sectors;
+    }
+    SectorArray res = sectors;
+    for (std::size_t i = 0; i < factors.size(); ++i) {
+        if (factors[i]->trivial_shift) {
+            continue;
+        }
+        auto s = factors[i]->shift_sectors(factor_sectors(sectors, i), dx);
+        auto const begin = sector_slices[i];
+        auto const flen = s.sector_ind_len();
+        for (std::size_t r = 0; r < sectors.size(); ++r) {
+            for (std::uint8_t j = 0; j < flen; ++j) {
+                res[r][begin + j] = s[r][j];
+            }
+        }
+    }
+    return res;
+}
+
 int64
 Symmetry::_n_symbol(Sector a, Sector b, Sector c) const
 {
