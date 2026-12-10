@@ -156,7 +156,9 @@ Optimization track record
 What not to chase first
 -----------------------
 
-* **FTB ``split_legs``** — already ~1 µs metadata.
+* **FTB ``combine_legs`` / ``split_legs`` / ``permute_legs`` / ``make_pipe``** —
+  after opts 1+4, FTB combine is ~2 µs and flat through dim 256; split ~1–2 µs.
+  Remaining samples are Python / allocator noise.
 * **Micro-optimizing nosym ``tdot`` Eigen wrappers** at dim 64 — time is in MKL.
 * **Expecting abelian multi-leg ``tdot`` to beat FTB via “simpler” bookkeeping**
   at moderate dim — both are GEMM/memory bound; optimize abelian matrix compose
@@ -165,10 +167,45 @@ What not to chase first
   focus abelian catch-up.
 
 
-Suggested next experiments
---------------------------
+Suggested next experiments (results 2026-12-10)
+-----------------------------------------------
 
-1. Further combine front-end cost (``permute_legs`` / ``make_pipe``) if
-   combine-heavy workflows still dominate after opts 1+4.
-2. Re-run the Release timing suite with the ``mkl_rt`` link for fair BLAS
-   baselines at large dim (opt 5 changes the link, not the algorithms).
+1. **FTB combine front-end after opts 1+4 — closed**
+   - RelWithDebInfo walls (u1 eigen): combine ~2.0 µs flat (dim 16–128),
+     ~3.6 µs at dim 256; split ~1.2–2.2 µs. Long ``perf`` on FTB combine is
+     Python/allocator dominated — no ``permute_legs`` / ``make_pipe`` hotspot.
+   - Release suite vs 2026-12-09: FTB ``combine_legs`` ~18–70× faster at
+     dim ≥64 (e.g. u1 eigen dim 128: 173 µs → 2.3 µs). Do not prioritize
+     further FTB combine metadata work.
+
+2. **Release suite with ``mkl_rt`` — done**
+   - Output: ``benchmark/results/2026-12-10/release_mkl_rt.json`` (341
+     records; ``CMAKE_BUILD_TYPE=Release`` ``-O3``, ``DT_NEEDED``
+     ``libmkl_rt.so.3``). Compared to ``2026-12-09/nanobind.json``.
+   - Dense ``tdot`` (nosym) at dim 256: ~5–6× faster on eigen/numpy/torch
+     (eigen 510 µs → 87 µs). Dim 64 ~flat / slight win. Sector ``tdot`` less
+     moved (small GEMMs).
+   - Caveat: a first rebuild left ``CMAKE_BUILD_TYPE`` empty (no ``-O3``) and
+     looked ~10–20× slow — always verify build type before trusting Release
+     numbers.
+
+
+What to optimize next
+---------------------
+
+1. **Abelian ``combine_legs`` / ``split_legs`` (highest priority)**
+   - Still the slowest suite rows: u1 eigen combine dim 128 ~63 ms, split
+     ~45 ms; dim 64 ~1.3 ms / ~1.6 ms. Scales steeply with dim while FTB
+     stays ~2 µs.
+   - ``perf`` (abelian combine dim 64): hot path is
+     ``AbelianBackend::combine_legs`` → block ``set_item`` →
+     ``make_index_plan`` (index planning + alloc / ``memmove`` for embedding
+     slices into fused blocks). Not the shared ``permute_legs`` / ``make_pipe``
+     front-end.
+   - Direction: faster block scatter/gather (bulk slice copy, reuse index
+     plans, cut per-element ``set_item``), and/or cheaper
+     ``block_ind_map`` / fusion bookkeeping on ``AbelianLegPipe``.
+
+2. **Optional:** nosym dense eigen ``combine_legs`` at large dim (~25 ms at
+   dim 64) is reshape traffic — only chase if dense pipe workflows matter;
+   FTB already solved the symmetry-pipe case.
