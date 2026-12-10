@@ -2213,8 +2213,9 @@ def test_dagger_charged_tensor_inner_product(cod, dom, make_compatible_tensor):
     """The dagger is compatible with the inner product: ``Tr(A^dagger B) == inner(A, B)``, and ``>= 0`` for A = B.
 
     This needs no dense reference. Closing the mirror image of the invariant part of A with the invariant part
-    of B gives the "pillow" diagram, which is positive. It picks up a topological twist of the charge sector
-    if the charge leg is moved by a braid (tenpy/lasyten#204).
+    of B gives a mirror-symmetric diagram that equals ``inner(A, B)`` and is positive for B = A (in a unitary
+    spherical category). It picks up a topological twist of the charge sector if the charge leg is moved by a
+    braid (tenpy/lasyten#204).
     The charge legs are one-dimensional and have a random sector, such that this includes odd fermion parity.
     """
     labels = list('abcde')[: cod + dom]
@@ -2253,10 +2254,10 @@ def test_dagger_charged_tensor_inner_product(cod, dom, make_compatible_tensor):
 def test_move_charge_leg_planar_vs_braid(symmetry, charge_sector, q_level, block_backend, np_random):
     """Locks the convention: planar rotation of the charge leg vs. moving it around the other legs.
 
-    ``X`` is an invariant part with charge leg ``q`` at ``domain[0]`` (left gap, next to ``codomain[0]``).
+    ``X`` is an invariant part with charge leg ``q`` at ``domain[0]`` (on the left side, next to ``codomain[0]``).
     ``dagger(X)`` has ``q`` at ``codomain[0]``. Moving it back to ``domain[0]`` ...
 
-    - ... as a planar rotation through the left gap is what ``dagger(ChargedTensor)`` does. It does not need levels,
+    - ... as a planar rotation (crossing no other leg) is what ``dagger(ChargedTensor)`` does. It does not need levels,
       and closing it with ``X`` gives ``inner(X, X) > 0``.
     - ... as a braid around the other legs (``bend_right=True``) differs by the twist of ``q``, ``theta`` if
       ``q`` is at the lowest level and ``conj(theta)`` if it is at the highest level.
@@ -2278,13 +2279,13 @@ def test_move_charge_leg_planar_vs_braid(symmetry, charge_sector, q_level, block
     assert X_dagger.labels == ['q*', 'c*', 'b*', 'a*']
     assert X_dagger.codomain.num_factors == 2  # q* is codomain[0]
 
-    # planar rotation through the left gap, same as what the ChargedTensor dagger does
+    # planar rotation (crosses no other leg), same as what the ChargedTensor dagger does
     planar = tensors.planar_permute_legs(X_dagger, codomain=['c*'], domain=['q*', 'a*', 'b*'])
     assert planar.labels == ['c*', 'b*', 'a*', 'q*']
     left_bend = tensors.move_leg(X_dagger, 'q*', domain_pos=0, bend_right=False)
     assert tensors.almost_equal(planar, left_bend)
 
-    # closed diagram is the "pillow", positive
+    # closed diagram is mirror-symmetric, equals inner(X, X) and is positive
     norm_sq = tensors.inner(X, X).to_numpy()
     closed = tensors.planar_contraction(planar, X, ['a*', 'b*', 'c*', 'q*'], ['a', 'b', 'c', 'q'])
     npt.assert_almost_equal(closed.to_numpy(), norm_sq)

@@ -22,12 +22,11 @@ namespace lasyten {
 /// representation associated with the sectors of the additional leg.
 ///
 /// **Position of the charge leg.** With the leg order ``[*codomain, *reversed(domain)]``, the
-/// charge leg is the last leg of the invariant part. In the cyclic order it sits in the *left*
-/// gap, between ``domain.spaces[1]`` (or the last codomain leg, if there is no other domain leg)
-/// and ``codomain.spaces[0]``. Moving the charge leg between ``codomain[0]`` and ``domain[0]``
-/// (as in `dagger`) is a planar rotation through this gap, not a braid around the other legs.
-/// A braid differs from the planar rotation by the topological twist of the charge sector
-/// (-1 for odd fermion parity).
+/// charge leg is the last leg of the invariant part. It stays on the *left* side, next to
+/// ``codomain.spaces[0]``. Moving the charge leg between ``codomain[0]`` and ``domain[0]``
+/// (as in `dagger`) is a planar rotation, i.e. a move that crosses no other leg. A braid would
+/// cross the other legs and differs from the planar rotation by the topological twist of the
+/// charge sector (-1 for odd fermion parity).
 ///
 /// To hide legs from algorithms without specifying a charged state, use `HiddenLegTensor`.
 ///

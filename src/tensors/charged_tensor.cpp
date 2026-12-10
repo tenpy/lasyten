@@ -491,9 +491,10 @@ ChargedTensor::dagger() const
                                                      std::move(dual_rev));
     inv_sym->labels[0] = _CHARGE_LEG_LABEL;
     // Restore the ChargedTensor layout: charge leg back to domain[0], i.e. bottom-left. The mirror
-    // keeps every leg in its gap, so this is a planar rotation of the charge leg through the
-    // left gap next to codomain[0]. It must not be a braid around the other legs, which would
-    // contribute the topological twist of the charge sector (a sign for odd fermion parity).
+    // keeps the charge leg on the left side, next to codomain[0], so this is a planar rotation
+    // of the charge leg: it crosses no other leg. It must not be a braid around the other legs,
+    // which would contribute the topological twist of the charge sector (a sign for odd fermion
+    // parity).
     // Written as a planar permutation (the other legs keep their cyclic order) so that this
     // cannot silently become a braid.
     auto const num_legs = inv_sym->num_legs;
