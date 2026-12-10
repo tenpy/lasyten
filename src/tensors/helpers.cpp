@@ -232,6 +232,26 @@ _check_compatible_legs(std::vector<Space::Ptr> const& legs1,
     check_compatible_spaces(legs1, legs2, expect_equal);
 }
 
+BlockBackend::BlockPtr
+_real_if_exactly_real_block(BlockBackend::BlockPtr block,
+                            BlockBackend& block_backend,
+                            Symmetry const& symmetry)
+{
+    if (dtype::is_real(block_backend.get_dtype(block)) || symmetry.has_complex_topological_data) {
+        return block;
+    }
+    // A dense block is only equivalent to the reduced blocks if the fusion tensors are real.
+    // A missing fusion_tensor_dtype means that there is no dense representation at all.
+    if (!symmetry.fusion_tensor_dtype.has_value() ||
+        !dtype::is_real(*symmetry.fusion_tensor_dtype)) {
+        return block;
+    }
+    if (block_backend.max_abs(block_backend.imag(block)).as_float64() != 0.) {
+        return block;
+    }
+    return block_backend.real(block);
+}
+
 TensorPtr
 _compose_with_Mask(TensorCPtr tensor, MaskCPtr mask, int64 leg_idx)
 {

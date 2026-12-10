@@ -9,6 +9,7 @@ import pytest
 
 import lasyten
 from lasyten import backends
+from lasyten.block_backends.dtypes import Dtype
 from lasyten.models import degrees_of_freedom, sites
 from lasyten.testing import random_symmetry_sectors
 
@@ -116,6 +117,40 @@ def test_site(np_random, block_backend, symmetry_backend, use_sym):
     for name, expected in ops_before.items():
         npt.assert_equal(site.onsite_operators[name].to_numpy(understood_braiding=True), expected)
     site.test_sanity()
+
+
+@pytest.mark.parametrize('conserve', ['None', 'Sz'])
+@pytest.mark.parametrize('is_diagonal', [True, False])
+def test_add_onsite_operator_demotes_real_operators(conserve, is_diagonal):
+    site = sites.SpinSite(S=0.5, conserve=conserve)
+    # complex dtype, but exactly zero imaginary part
+    site.add_onsite_operator('real_op', np.diag([1.0 + 0.0j, 2.0]), is_diagonal=is_diagonal)
+    assert site.get_op('real_op').dtype == Dtype.float64
+    npt.assert_equal(site.get_op('real_op').to_numpy(), np.diag([1.0, 2.0]))
+    # a tiny, but non-zero imaginary part is kept: there is no tolerance
+    site.add_onsite_operator('tiny_imag_op', np.diag([1.0 + 1e-300j, 2.0]), is_diagonal=is_diagonal)
+    assert site.get_op('tiny_imag_op').dtype == Dtype.complex128
+    site.add_onsite_operator('imag_op', 1j * np.diag([1.0, 2.0]), is_diagonal=is_diagonal)
+    assert site.get_op('imag_op').dtype == Dtype.complex128
+    # SymmetricTensor input keeps its dtype: only dense input is demoted
+    complex_tensor = site.get_op('Sz').as_dtype(Dtype.complex128)
+    site.add_onsite_operator('Sz_from_complex_tensor', complex_tensor)
+    assert site.get_op('Sz_from_complex_tensor').dtype == Dtype.complex128
+    site.test_sanity()
+
+
+def test_spin_site_operators_dtype():
+    # The spin vector contains the complex Sy; the real operators are demoted to float64.
+    site = sites.SpinSite(S=1, conserve='None')
+    for name, op in site.onsite_operators.items():
+        assert op.dtype == (Dtype.complex128 if name == 'Sy' else Dtype.float64), name
+
+
+def test_anyon_site_keeps_complex_dtype(block_backend):
+    # Real dtypes are forbidden for symmetries with complex topological data.
+    site = sites.FibonacciAnyonSite(backend=backends.get_backend('fusion_tree', block_backend=block_backend))
+    site.add_onsite_operator('P_tau_copy', site.get_op('P_tau'))
+    assert all(op.dtype == Dtype.complex128 for op in site.onsite_operators.values())
 
 
 def test_site_rejects_out_of_range_state_label(block_backend):
