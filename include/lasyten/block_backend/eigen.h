@@ -67,6 +67,8 @@ class EigenBlockBackend : public BlockBackend
         Block(Dtype dtype, std::vector<int64> shape);
         /// New block taking ownership of ``data`` (raw bytes, C-order, ``numel * itemsize``).
         Block(Dtype dtype, std::vector<int64> shape, std::vector<std::byte> data);
+        /// New block sharing an existing contiguous buffer (reshape / axis view).
+        Block(Dtype dtype, std::vector<int64> shape, std::shared_ptr<std::vector<std::byte>> data);
 #if LASYTEN_HAS_PYTHON
         /// Copy a numpy array (any memory layout) into owning storage.
         explicit Block(const py::array& arr);
@@ -76,21 +78,23 @@ class EigenBlockBackend : public BlockBackend
         /// Number of entries.
         int64 numel() const;
         /// Raw bytes of the (contiguous, C-ordered) buffer.
-        const std::vector<std::byte>& bytes() const { return data_; }
-        std::vector<std::byte>& bytes() { return data_; }
+        const std::vector<std::byte>& bytes() const { return *data_; }
+        std::vector<std::byte>& bytes() { return *data_; }
+        /// Shared ownership of the buffer (used by contiguous reshape views).
+        std::shared_ptr<std::vector<std::byte>> shared_bytes() const { return data_; }
 
         /// Typed access to the buffer. ``T`` must match ``dtype()``.
         template<typename T>
         const T* data() const
         {
             check_type<T>();
-            return reinterpret_cast<const T*>(data_.data());
+            return reinterpret_cast<const T*>(data_->data());
         }
         template<typename T>
         T* data()
         {
             check_type<T>();
-            return reinterpret_cast<T*>(data_.data());
+            return reinterpret_cast<T*>(data_->data());
         }
 
         BlockBackend* get_backend() const override;
@@ -151,7 +155,8 @@ class EigenBlockBackend : public BlockBackend
 
         Dtype dtype_;
         std::vector<int64> shape_;
-        std::vector<std::byte> data_;
+        /// Contiguous C-ordered payload; shared across reshape / add_axis / squeeze views.
+        std::shared_ptr<std::vector<std::byte>> data_;
     };
 
   public:

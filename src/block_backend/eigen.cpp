@@ -369,6 +369,7 @@ make(Dtype d, Shape s)
 BPtr
 copy_of(const Blk& a)
 {
+    // Deep-copy the buffer (by-value vector ctor); do not share with ``a``.
     return std::make_shared<Blk>(a.dtype(), a.shape(), a.bytes());
 }
 
@@ -378,7 +379,8 @@ with_shape(const Blk& a, Shape s)
     if (prod(s) != a.numel())
         throw std::invalid_argument("can not view block of shape " + shape_str(a.shape()) +
                                     " as shape " + shape_str(s));
-    return std::make_shared<Blk>(a.dtype(), std::move(s), a.bytes());
+    // Contiguous reshape / axis insert-squeeze: share the buffer (numpy-style view).
+    return std::make_shared<Blk>(a.dtype(), std::move(s), a.shared_bytes());
 }
 
 /// Reuse the caller's ``shared_ptr`` when it already owns an Eigen block; else copy metadata+data.
@@ -1625,14 +1627,22 @@ unravel(int64 flat, const Shape& shape)
 EigenBlockBackend::Block::Block(Dtype dtype, std::vector<int64> shape)
   : dtype_(dtype)
   , shape_(std::move(shape))
+  , data_(std::make_shared<std::vector<std::byte>>())
 {
     for (int64 s : shape_)
         if (s < 0)
             throw std::invalid_argument("negative dimension in block shape");
-    data_.assign(static_cast<size_t>(numel()) * dtype::itemsize(dtype_), std::byte{ 0 });
+    data_->assign(static_cast<size_t>(numel()) * dtype::itemsize(dtype_), std::byte{ 0 });
 }
 
 EigenBlockBackend::Block::Block(Dtype dtype, std::vector<int64> shape, std::vector<std::byte> data)
+  : Block(dtype, std::move(shape), std::make_shared<std::vector<std::byte>>(std::move(data)))
+{
+}
+
+EigenBlockBackend::Block::Block(Dtype dtype,
+                                std::vector<int64> shape,
+                                std::shared_ptr<std::vector<std::byte>> data)
   : dtype_(dtype)
   , shape_(std::move(shape))
   , data_(std::move(data))
@@ -1640,13 +1650,16 @@ EigenBlockBackend::Block::Block(Dtype dtype, std::vector<int64> shape, std::vect
     for (int64 s : shape_)
         if (s < 0)
             throw std::invalid_argument("negative dimension in block shape");
-    if (data_.size() != static_cast<size_t>(numel()) * dtype::itemsize(dtype_))
+    if (!data_)
+        throw std::invalid_argument("EigenBlockBackend::Block: null shared buffer");
+    if (data_->size() != static_cast<size_t>(numel()) * dtype::itemsize(dtype_))
         throw std::invalid_argument("EigenBlockBackend::Block: buffer size does not match shape");
 }
 
 #if LASYTEN_HAS_PYTHON
 EigenBlockBackend::Block::Block(const py::array& arr)
   : dtype_(Dtype::Float64)
+  , data_(std::make_shared<std::vector<std::byte>>())
 {
     try {
         dtype_ = dtype::from_numpy_dtype(arr.dtype());
@@ -1670,15 +1683,15 @@ EigenBlockBackend::Block::Block(const py::array& arr)
     shape_.resize(static_cast<size_t>(arr.ndim()));
     for (py::ssize_t i = 0; i < arr.ndim(); ++i)
         shape_[static_cast<size_t>(i)] = static_cast<int64>(arr.shape(i));
-    data_.resize(static_cast<size_t>(numel()) * dtype::itemsize(dtype_));
+    data_->resize(static_cast<size_t>(numel()) * dtype::itemsize(dtype_));
     visit_dtype(dtype_, [&](auto tag) {
         using T = decltype(tag);
         // C-contiguous copy with forced cast, independent of the layout of ``arr``
         auto c = py::array_t<T, py::array::c_style | py::array::forcecast>::ensure(arr);
         if (!c)
             throw std::invalid_argument("EigenBlockBackend::Block: could not convert array");
-        if (!data_.empty())
-            std::memcpy(data_.data(), c.data(), data_.size());
+        if (!data_->empty())
+            std::memcpy(data_->data(), c.data(), data_->size());
     });
 }
 #endif // LASYTEN_HAS_PYTHON
@@ -1711,8 +1724,8 @@ EigenBlockBackend::Block::to_numpy() const
     visit_dtype(dtype_, [&](auto tag) {
         using T = decltype(tag);
         py::array_t<T> arr(shp);
-        if (!data_.empty())
-            std::memcpy(arr.mutable_data(), data_.data(), data_.size());
+        if (!data_->empty())
+            std::memcpy(arr.mutable_data(), data_->data(), data_->size());
         res = std::move(arr);
     });
     return res;
@@ -1884,7 +1897,8 @@ EigenBlockBackend::Block::set_item(py::object key, py::object value)
         np_value = (*bound_ptr<BlockBackend::Scalar>(value)).to_numpy();
     arr.attr("__setitem__")(key_blocks_to_numpy(key), np_value);
     Blk updated(arr);
-    data_ = cast_copy(updated, dtype_)->bytes();
+    // Detach from any reshape views and take the updated buffer.
+    data_ = cast_copy(updated, dtype_)->shared_bytes();
 }
 #endif // LASYTEN_HAS_PYTHON
 
@@ -2102,7 +2116,7 @@ EigenBlockBackend::Block::save_hdf5(lasyten::hdf5::Saver& saver,
     const std::size_t nbytes = buf.nbytes();
     buf.storage = std::shared_ptr<std::uint8_t[]>(new std::uint8_t[nbytes ? nbytes : 1]);
     if (nbytes > 0)
-        std::memcpy(buf.storage.get(), data_.data(), nbytes);
+        std::memcpy(buf.storage.get(), data_->data(), nbytes);
     saver.save_array(subpath + std::string("arr"), buf);
 }
 

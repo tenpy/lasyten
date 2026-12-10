@@ -164,6 +164,18 @@ Optimization track record
      remaining cost is ``memmove`` / fusion bookkeeping.
    - Tests: full ``pytest tests/python_tests`` green (13295 passed).
 
+7. **Eigen contiguous reshape shares buffer (done)**
+   - Change: ``EigenBlockBackend::Block`` stores its C-ordered payload in a
+     ``shared_ptr<vector<byte>>``. ``with_shape`` (used by ``reshape`` /
+     ``add_axis`` / ``squeeze_axes``) shares that buffer instead of
+     deep-copying; ``copy_of`` still deep-copies. Root cause of nosym dense
+     ``combine_legs`` cost: identity ``permute_axes`` + reshape still copied
+     the full ``∏d`` buffer (~128 MiB at dim 64).
+   - Re-profile (RelWithDebInfo, nosym no_symmetry eigen ``combine_legs``):
+     dim 64 ~23 ms → ~2.5 µs (~9000×), flat through dim 128; matches / beats
+     numpy (~4.7 µs). Non-identity ``cstyles`` still pay ``permute_copy``.
+   - Tests: full ``pytest tests/python_tests`` green (13295 passed).
+
 
 What not to chase first
 -----------------------
@@ -212,6 +224,8 @@ What to optimize next
      bookkeeping; further gains need fewer/larger block copies or cheaper
      ``block_ind_map`` / fusion metadata — not more ``set_item`` micro-opts.
 
-2. **Optional:** nosym dense eigen ``combine_legs`` at large dim (~25 ms at
-   dim 64) is reshape traffic — only chase if dense pipe workflows matter;
-   FTB already solved the symmetry-pipe case.
+2. **Nosym dense eigen ``combine_legs`` (done — opt 7)**
+   - Contiguous reshape now shares the Eigen buffer; dim 64 ~23 ms → ~2.5 µs.
+   - Remaining: non-identity ``cstyles`` still call ``permute_copy`` (full
+     transpose). Only matters for F-style dense pipes; not the default
+     ``combine_legs(T,[0,1],[2,3])`` path.
