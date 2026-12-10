@@ -6,8 +6,8 @@
 /// - Numpy: zero-copy export of the stored ``py::array``; import **copies** into an owned
 ///   ``numpy.ndarray`` (``nb::cast`` of an ``nb::ndarray`` may alias a buffer that does not
 ///   keep the source alive — wrapping that view in a Block use-after-frees after GC).
-/// - Torch: zero-copy ``nb::ndarray`` over the tensor buffer (CPU or CUDA); import copies
-///   into a new contiguous torch tensor on the requested device.
+/// - Torch: zero-copy ``nb::ndarray`` over the tensor buffer (CPU, CUDA, or ROCm); import
+///   copies into a new contiguous torch tensor on the requested device.
 /// - Other backends: fall back to ``block_from_numpy`` / ``to_numpy``.
 
 #include "eigen_ndarray.h"
@@ -49,6 +49,28 @@ numpy_array_as_ndarray(py::array arr, bool writable)
 }
 
 #if defined(LASYTEN_WITH_TORCH_BACKEND) && LASYTEN_WITH_TORCH_BACKEND
+/// DLPack device type for a Torch tensor. ROCm builds still report ``is_cuda()`` for HIP
+/// devices, but Torch's ``from_dlpack`` rejects ``kDLCUDA`` (2) and requires ``kDLROCM`` (10).
+[[nodiscard]] inline int
+torch_dlpack_device_type(torch::Tensor const& t)
+{
+    if (!t.is_cuda()) {
+        return static_cast<int>(nb::device::cpu::value);
+    }
+#if defined(USE_ROCM) || defined(TORCH_HIP_VERSION)
+    return static_cast<int>(nb::device::rocm::value);
+#else
+    return static_cast<int>(nb::device::cuda::value);
+#endif
+}
+
+[[nodiscard]] inline bool
+is_torch_gpu_dlpack_device(int device_type)
+{
+    return device_type == static_cast<int>(nb::device::cuda::value) ||
+           device_type == static_cast<int>(nb::device::rocm::value);
+}
+
 [[nodiscard]] inline nb::object
 torch_tensor_as_ndarray(torch::Tensor t,
                         nb::handle owner,
@@ -61,8 +83,7 @@ torch_tensor_as_ndarray(torch::Tensor t,
         shape[static_cast<std::size_t>(i)] = static_cast<std::size_t>(t.size(i));
     }
     auto const dt = eigen_ndarray::to_dlpack_dtype(dtype::from_torch_dtype(t.scalar_type()));
-    int const device_type = t.is_cuda() ? static_cast<int>(nb::device::cuda::value)
-                                        : static_cast<int>(nb::device::cpu::value);
+    int const device_type = torch_dlpack_device_type(t);
     int const device_id = t.is_cuda() ? static_cast<int>(t.device().index()) : 0;
     return eigen_ndarray::export_cpu_buffer(
       t.data_ptr(), shape, owner, dt, writable, framework, device_type, device_id);
@@ -125,8 +146,9 @@ block_from_ndarray(BlockBackend& backend,
                 std::memcpy(t.data_ptr(), arr.data(), numel * dtype::itemsize(src_dtype));
             }
         } else {
+            // CUDA and ROCm DLPack device ids both map to torch::kCUDA (HIP under ROCm).
             torch::Device src_dev =
-              (arr.device_type() == nb::device::cuda::value)
+              is_torch_gpu_dlpack_device(arr.device_type())
                 ? torch::Device(torch::kCUDA, static_cast<torch::DeviceIndex>(arr.device_id()))
                 : torch::Device(dev);
             auto opts =

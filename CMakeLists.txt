@@ -230,9 +230,15 @@ find_path(LASYTEN_LAPACKE_INCLUDE_DIR lapacke.h
   HINTS "$ENV{CONDA_PREFIX}" "${CMAKE_PREFIX_PATH}"
   PATH_SUFFIXES include include/openblas openblas
   REQUIRED)
+# Debian/Ubuntu ship LAPACKE as a separate liblapacke; conda MKL (mkl_rt) and
+# some OpenBLAS builds already export LAPACKE_* from LAPACK_LIBRARIES.
+find_library(LASYTEN_LAPACKE_LIBRARY NAMES lapacke openblas
+  HINTS "$ENV{CONDA_PREFIX}" "${CMAKE_PREFIX_PATH}"
+  PATH_SUFFIXES lib lib64)
 cmake_print_variables(Eigen3_VERSION)
 cmake_print_variables(LAPACK_LIBRARIES)
 cmake_print_variables(LASYTEN_LAPACKE_INCLUDE_DIR)
+cmake_print_variables(LASYTEN_LAPACKE_LIBRARY)
 cmake_print_variables(BLA_VENDOR)
 cmake_print_variables(LASYTEN_BLAS_VENDOR)
 
@@ -403,6 +409,15 @@ target_compile_definitions(lasyten PUBLIC
 # Native EigenBlockBackend: Eigen and LAPACK/BLAS (LAPACKE for SVD/QR/eigh/eig, BLAS for
 # Eigen's dense products).
 target_link_libraries(lasyten PUBLIC Eigen3::Eigen LAPACK::LAPACK)
+if(LASYTEN_LAPACKE_LIBRARY)
+  # Avoid double-linking when FindLAPACK already resolved the same OpenBLAS/MKL so.
+  get_filename_component(_lasyten_lapacke_name "${LASYTEN_LAPACKE_LIBRARY}" NAME)
+  string(FIND "${LAPACK_LIBRARIES}" "${_lasyten_lapacke_name}" _lasyten_lapacke_in_lapack)
+  if(_lasyten_lapacke_in_lapack LESS 0)
+    target_link_libraries(lasyten PUBLIC "${LASYTEN_LAPACKE_LIBRARY}")
+    message(STATUS "Linking LAPACKE: ${LASYTEN_LAPACKE_LIBRARY}")
+  endif()
+endif()
 target_include_directories(lasyten PRIVATE "${LASYTEN_LAPACKE_INCLUDE_DIR}")
 # Route Eigen's dense products through the BLAS that LAPACK::LAPACK links.
 set_source_files_properties(
