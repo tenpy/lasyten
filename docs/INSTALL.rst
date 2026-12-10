@@ -107,6 +107,17 @@ CMake options for the block backends and a Python-free build
     CI builds and checks these wheels on Linux and macOS (``.github/workflows/publish.yml``,
     ``scripts/check_abi3_wheel.py``); ``[tool.cibuildwheel]`` configures optional manylinux builds.
 
+``LASYTEN_BLAS_VENDOR`` (default ``Generic``)
+    Which BLAS/LAPACK FindBLAS should link for ``EigenBlockBackend``. The default ``Generic`` uses the
+    netlib ABI (``libblas`` / ``liblapack``), so conda or the OS can swap the implementation underneath
+    (e.g. ``libblas=*=*mkl`` vs ``libblas=*=*openblas``) without rebuilding lasyten. Explicit vendors::
+
+        -C cmake.define.LASYTEN_BLAS_VENDOR=MKL        # → BLA_VENDOR=Intel10_64_dyn (libmkl_rt)
+        -C cmake.define.LASYTEN_BLAS_VENDOR=OpenBLAS
+        -C cmake.define.LASYTEN_BLAS_VENDOR=AOCL       # or AOCL_mt
+
+    A raw ``-DBLA_VENDOR=...`` / ``cmake.define.BLA_VENDOR=...`` always overrides this option.
+
 
 Building from source on MacOS
 +++++++++++++++++++++++++++++
@@ -123,15 +134,16 @@ In addition to the above instructions, do the following:
 - This working setup using Clang did not support all features that the GNU/Ubuntu setup did,
   e.g. ``std::numbers`` was not available. In this particular case, we could simply get rid of that
   dependency, but future updates may again introduce features that are not supported by the Clang/MacOS toolchain.
-- After the switch from pybind11 to nanobind, I got linker errors. This is because CMake auto-selected Apple Accelerate
-  as BLA_VENDOR, which does not have the required `LAPACKE_*` symbols. The fix for me was to configure the build
-  to use OpenBLAS by running::
+- After the switch from pybind11 to nanobind, I got linker errors. This is because CMake's unrestricted
+  FindBLAS walk can pick Apple Accelerate as ``BLA_VENDOR``, which does not have the required
+  ``LAPACKE_*`` symbols. Prefer an explicit BLAS vendor (OpenBLAS is the usual fix on Mac)::
 
     cmake -S . -B build \
-      -DBLA_VENDOR=OpenBLAS \
+      -DLASYTEN_BLAS_VENDOR=OpenBLAS \
       -DCMAKE_PREFIX_PATH=/opt/homebrew/anaconda3/envs/tenpy_v2
 
-  where the conda env name is obviously custom to my setup.
+  Equivalent: ``-DBLA_VENDOR=OpenBLAS`` (FindBLAS's native knob; always overrides
+  ``LASYTEN_BLAS_VENDOR``). The conda env name is obviously custom to my setup.
   Note that this makes gitignored changes in the local `build` directory, and you will have to redo
   this whenever that directory resets.
 

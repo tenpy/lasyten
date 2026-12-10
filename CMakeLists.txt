@@ -71,6 +71,14 @@ option(LASYTEN_WITH_PYTHON
 # Only effective with LASYTEN_WITH_PYTHON=ON and a CPython >= 3.12 (otherwise silently OFF).
 # pybind11 can not be used with Py_LIMITED_API; liblasyten does not use it anymore.
 option(LASYTEN_STABLE_ABI "Build _core against the Python Stable ABI (abi3, Python >= 3.12)" ON)
+# BLAS/LAPACK for EigenBlockBackend: default to the netlib ABI (libblas/liblapack) so the
+# implementation underneath can be swapped (conda libblas=*=*mkl|openblas|blis, distro
+# alternatives, etc.) without rebuilding. Set LASYTEN_BLAS_VENDOR to link a vendor by name,
+# or pass -DBLA_VENDOR=... (FindBLAS) which always wins over this option.
+set(LASYTEN_BLAS_VENDOR "Generic" CACHE STRING
+  "BLAS/LAPACK to link: Generic (netlib ABI, default), MKL, OpenBLAS, AOCL, or AOCL_mt")
+set_property(CACHE LASYTEN_BLAS_VENDOR PROPERTY STRINGS
+  Generic MKL OpenBLAS AOCL AOCL_mt)
 # The Python-dispatch CPU backends (NumpyBlockBackend, ArrayApiBlockBackend) are transitional
 # (convert_nanobind.md leftover #5): EigenBlockBackend ("eigen") is the preferred CPU backend and
 # TorchBlockBackend the GPU one. Turning this OFF drops numpy.cpp / array_api.cpp (and their
@@ -185,25 +193,37 @@ endif()
 # #####################################################################
 # EigenBlockBackend (src/block_backend/eigen.cpp) is always built, independent of
 # LASYTEN_WITH_PYTHON: Eigen for products / matrix functions, LAPACKE for
-# SVD / QR / eigh / eig. conda-forge ships Eigen (header-only) and either OpenBLAS or
-# MKL as liblapack/libblas; both provide the LAPACKE symbols.
+# SVD / QR / eigh / eig. conda-forge ships Eigen (header-only) and a BLAS/LAPACK
+# implementation behind the netlib sonames (libblas/liblapack); those provide
+# LAPACKE symbols for OpenBLAS and MKL alike.
 find_package(Eigen3 REQUIRED NO_MODULE)
-# Prefer Intel MKL single-dynamic library (libmkl_rt) when present and the user
-# did not set BLA_VENDOR. FindBLAS's default vendor walk tries threaded component
-# MKL (Intel10_64lp) first, then sequential; on conda-forge toolchains the
-# threaded link check often fails (undefined __atomic_*), so configure falls
-# through to libmkl_sequential and never reaches mkl_rt — even though conda
-# libblas.so usually points at mkl_rt (runtime-selectable threading). Explicit
-# -DBLA_VENDOR=... (e.g. OpenBLAS on macOS) is always respected.
-if(NOT BLA_VENDOR)
-  find_library(LASYTEN_MKL_RT_LIBRARY NAMES mkl_rt
-    HINTS ENV CONDA_PREFIX ${CMAKE_PREFIX_PATH}
-    PATH_SUFFIXES lib lib64)
-  if(LASYTEN_MKL_RT_LIBRARY)
+# Resolve BLA_VENDOR for FindBLAS/FindLAPACK.
+# - Explicit -DBLA_VENDOR=... (cache or command line) always wins.
+# - Else map LASYTEN_BLAS_VENDOR (default Generic = netlib ABI).
+# Vendor shortcuts: MKL → Intel10_64_dyn (libmkl_rt); AOCL / AOCL_mt → CMake's
+# AOCL FindBLAS names (AOCL-BLIS ± multithreaded).
+if(BLA_VENDOR)
+  message(STATUS
+    "BLAS/LAPACK: using BLA_VENDOR=${BLA_VENDOR} "
+    "(overrides LASYTEN_BLAS_VENDOR=${LASYTEN_BLAS_VENDOR})")
+else()
+  if(LASYTEN_BLAS_VENDOR STREQUAL "Generic")
+    set(BLA_VENDOR Generic)
+  elseif(LASYTEN_BLAS_VENDOR STREQUAL "MKL")
     set(BLA_VENDOR Intel10_64_dyn)
-    message(STATUS
-      "Preferring BLA_VENDOR=Intel10_64_dyn (${LASYTEN_MKL_RT_LIBRARY})")
+  elseif(LASYTEN_BLAS_VENDOR STREQUAL "OpenBLAS")
+    set(BLA_VENDOR OpenBLAS)
+  elseif(LASYTEN_BLAS_VENDOR STREQUAL "AOCL")
+    set(BLA_VENDOR AOCL)
+  elseif(LASYTEN_BLAS_VENDOR STREQUAL "AOCL_mt")
+    set(BLA_VENDOR AOCL_mt)
+  else()
+    message(FATAL_ERROR
+      "Unknown LASYTEN_BLAS_VENDOR='${LASYTEN_BLAS_VENDOR}'. "
+      "Use Generic, MKL, OpenBLAS, AOCL, or AOCL_mt (or set -DBLA_VENDOR=...).")
   endif()
+  message(STATUS
+    "BLAS/LAPACK: LASYTEN_BLAS_VENDOR=${LASYTEN_BLAS_VENDOR} → BLA_VENDOR=${BLA_VENDOR}")
 endif()
 find_package(LAPACK REQUIRED)
 find_path(LASYTEN_LAPACKE_INCLUDE_DIR lapacke.h
@@ -214,6 +234,7 @@ cmake_print_variables(Eigen3_VERSION)
 cmake_print_variables(LAPACK_LIBRARIES)
 cmake_print_variables(LASYTEN_LAPACKE_INCLUDE_DIR)
 cmake_print_variables(BLA_VENDOR)
+cmake_print_variables(LASYTEN_BLAS_VENDOR)
 
 if(NOT LASYTEN_WITH_PYTHON)
   # NOTE: keep this in sync with src/CMakeLists.txt (LASYTEN_PYTHON_API_SOURCES) and
