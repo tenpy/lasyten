@@ -828,6 +828,113 @@ struct IndexPlan
     std::vector<int64> offsets; // source offsets (elements) in C-order of the result
 };
 
+/// Unit-step slice-only view: ``starts`` / ``counts`` per axis of ``shape``.
+/// Used to avoid building a full offset table in ``make_index_plan`` for the
+/// common abelian combine/split path (all ``AxisSlice``, step 1).
+struct UnitStepSlices
+{
+    Shape starts;
+    Shape counts;
+};
+
+/// Parse ``key`` as unit-step slices (padding trailing axes with full slices).
+/// Returns nullopt if any indexer is an int/array or a non-unit step.
+std::optional<UnitStepSlices>
+try_unit_step_slices(const Shape& shape, std::span<const BlockIndex> key)
+{
+    const int64 nd = static_cast<int64>(shape.size());
+    UnitStepSlices out;
+    out.starts.assign(static_cast<std::size_t>(nd), 0);
+    out.counts.assign(static_cast<std::size_t>(nd), 0);
+    std::size_t ki = 0;
+    for (int64 ax = 0; ax < nd; ++ax) {
+        BlockBackend::AxisSlice sl = BlockBackend::AxisSlice::all();
+        if (ki < key.size()) {
+            auto const* sp = std::get_if<BlockBackend::AxisSlice>(&key[ki]);
+            if (!sp)
+                return std::nullopt;
+            sl = *sp;
+            ++ki;
+        }
+        SliceInfo si = normalize_slice(sl, shape[static_cast<std::size_t>(ax)]);
+        if (si.step != 1)
+            return std::nullopt;
+        out.starts[static_cast<std::size_t>(ax)] = si.start;
+        out.counts[static_cast<std::size_t>(ax)] = si.count;
+    }
+    if (ki != key.size())
+        return std::nullopt;
+    return out;
+}
+
+/// Copy ``src`` (contiguous, shape ``counts``) into / out of a unit-step
+/// rectangular region of ``parent`` (shape ``parent_shape``, C-order).
+template<class T>
+void
+copy_unit_step_region(T* parent,
+                      const Shape& parent_shape,
+                      const UnitStepSlices& view,
+                      T* contig,
+                      bool parent_is_dst)
+{
+    const int64 nd = static_cast<int64>(parent_shape.size());
+    if (nd == 0) {
+        if (parent_is_dst)
+            parent[0] = contig[0];
+        else
+            contig[0] = parent[0];
+        return;
+    }
+    if (prod(view.counts) == 0)
+        return;
+
+    const Shape parent_st = c_strides(parent_shape);
+    int64 base = 0;
+    for (int64 ax = 0; ax < nd; ++ax)
+        base +=
+          view.starts[static_cast<std::size_t>(ax)] * parent_st[static_cast<std::size_t>(ax)];
+
+    // Strides of the subtensor inside the parent.
+    Shape sub_st(static_cast<std::size_t>(nd));
+    for (int64 ax = 0; ax < nd; ++ax)
+        sub_st[static_cast<std::size_t>(ax)] = parent_st[static_cast<std::size_t>(ax)];
+    const Shape contig_st = c_strides(view.counts);
+
+    // Fast path: innermost axis is contiguous in the parent → memcpy rows.
+    if (sub_st[static_cast<std::size_t>(nd - 1)] == 1) {
+        const int64 inner = view.counts[static_cast<std::size_t>(nd - 1)];
+        const std::size_t bytes = static_cast<std::size_t>(inner) * sizeof(T);
+        if (nd == 1) {
+            if (parent_is_dst)
+                std::memcpy(parent + base, contig, bytes);
+            else
+                std::memcpy(contig, parent + base, bytes);
+            return;
+        }
+        Shape outer(view.counts.begin(), view.counts.end() - 1);
+        Shape outer_parent_st(sub_st.begin(), sub_st.end() - 1);
+        Shape outer_contig_st(contig_st.begin(), contig_st.end() - 1);
+        strided_loop<2>(outer,
+                        std::array<Shape, 2>{ outer_parent_st, outer_contig_st },
+                        [&](int64, const std::array<int64, 2>& o) {
+                            if (parent_is_dst)
+                                std::memcpy(parent + base + o[0], contig + o[1], bytes);
+                            else
+                                std::memcpy(contig + o[1], parent + base + o[0], bytes);
+                        });
+        return;
+    }
+
+    strided_loop<2>(view.counts,
+                    std::array<Shape, 2>{ sub_st, contig_st },
+                    [&](int64, const std::array<int64, 2>& o) {
+                        if (parent_is_dst)
+                            parent[base + o[0]] = contig[o[1]];
+                        else
+                            contig[o[1]] = parent[base + o[0]];
+                    });
+}
+
 struct IdxItem
 {
     enum class Kind
@@ -1621,6 +1728,18 @@ EigenBlockBackend::Block::to_numpy(Dtype dtype) const
 BlockCPtr
 EigenBlockBackend::Block::get_item(std::span<const BlockIndex> key) const
 {
+    if (auto view = try_unit_step_slices(shape_, key)) {
+        BPtr res = make(dtype_, view->counts);
+        visit_dtype(dtype_, [&](auto tag) {
+            using T = decltype(tag);
+            copy_unit_step_region<T>(const_cast<T*>(data<T>()),
+                                     shape_,
+                                     *view,
+                                     res->data<T>(),
+                                     /*parent_is_dst=*/false);
+        });
+        return res;
+    }
     IndexPlan plan = make_index_plan(shape_, key);
     BPtr res = make(dtype_, plan.result_shape);
     visit_dtype(dtype_, [&](auto tag) {
@@ -1714,6 +1833,17 @@ void
 EigenBlockBackend::Block::set_item(std::span<const BlockIndex> key,
                                    const BlockBackend::Block& value)
 {
+    if (auto view = try_unit_step_slices(shape_, key)) {
+        CBPtr v = coerce(value);
+        CBPtr vc = as_dtype(*v, dtype_);
+        CBPtr vb = broadcast_to(*vc, view->counts);
+        visit_dtype(dtype_, [&](auto tag) {
+            using T = decltype(tag);
+            copy_unit_step_region<T>(
+              data<T>(), shape_, *view, const_cast<T*>(vb->data<T>()), /*parent_is_dst=*/true);
+        });
+        return;
+    }
     IndexPlan plan = make_index_plan(shape_, key);
     CBPtr v = coerce(value);
     CBPtr vc = as_dtype(*v, dtype_);

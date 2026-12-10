@@ -152,6 +152,18 @@ Optimization track record
      old sequential wall times.
    - Tests: full ``pytest tests/python_tests`` green (13295 passed).
 
+6. **Eigen unit-step slice ``get_item`` / ``set_item`` (done)**
+   - Change: when the indexer is all unit-step ``AxisSlice``s (the abelian
+     combine/split embedding path), skip ``make_index_plan``'s full offset
+     table and copy the rectangular region with ``memcpy`` along contiguous
+     innermost rows (``copy_unit_step_region``). Int/array indexers and
+     non-unit steps still use ``make_index_plan``.
+   - Re-profile (RelWithDebInfo A/B, u1 abelian eigen): combine dim 64
+     ~3.1 ms → ~2.0 ms (~1.5×); split ~1.35 ms → ~0.61 ms (~2.2×); combine
+     dim 128 ~81 ms → ~53 ms (~1.5×). ``make_index_plan`` leaves gone;
+     remaining cost is ``memmove`` / fusion bookkeeping.
+   - Tests: full ``pytest tests/python_tests`` green (13295 passed).
+
 
 What not to chase first
 -----------------------
@@ -193,18 +205,12 @@ Suggested next experiments (results 2026-12-10)
 What to optimize next
 ---------------------
 
-1. **Abelian ``combine_legs`` / ``split_legs`` (highest priority)**
-   - Still the slowest suite rows: u1 eigen combine dim 128 ~63 ms, split
-     ~45 ms; dim 64 ~1.3 ms / ~1.6 ms. Scales steeply with dim while FTB
-     stays ~2 µs.
-   - ``perf`` (abelian combine dim 64): hot path is
-     ``AbelianBackend::combine_legs`` → block ``set_item`` →
-     ``make_index_plan`` (index planning + alloc / ``memmove`` for embedding
-     slices into fused blocks). Not the shared ``permute_legs`` / ``make_pipe``
-     front-end.
-   - Direction: faster block scatter/gather (bulk slice copy, reuse index
-     plans, cut per-element ``set_item``), and/or cheaper
-     ``block_ind_map`` / fusion bookkeeping on ``AbelianLegPipe``.
+1. **Abelian ``combine_legs`` / ``split_legs`` (done — opt 6)**
+   - Eigen unit-step slice fast path removed ``make_index_plan`` from the
+     hot path (~1.5× combine / ~2.2× split at dim 64 RelWithDebInfo).
+   - Remaining cost is bulk ``memmove`` plus ``AbelianLegPipe`` fusion
+     bookkeeping; further gains need fewer/larger block copies or cheaper
+     ``block_ind_map`` / fusion metadata — not more ``set_item`` micro-opts.
 
 2. **Optional:** nosym dense eigen ``combine_legs`` at large dim (~25 ms at
    dim 64) is reshape traffic — only chase if dense pipe workflows matter;
