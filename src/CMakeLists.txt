@@ -29,6 +29,7 @@ set(LASYTEN_PYTHON_FREE_SOURCES
   symmetries/factors/no_symmetry.cpp
   symmetries/factors/u1.cpp
   symmetries/factors/zn.cpp
+  symmetries/factors/dipolar.cpp
   symmetries/factors/sun.cpp
   symmetries/factors/sun_packed.cpp
   symmetries/factors/fermion_number.cpp

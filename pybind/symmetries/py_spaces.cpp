@@ -421,6 +421,8 @@ the sector multiplicities.)pydoc")
         },
         nb::arg("which") = "all",
         DOC(lasyten, Space, drop_symmetry))
+      .def(
+        "shift_sectors", &Space::shift_sectors, nb::arg("dx"), DOC(lasyten, Space, shift_sectors))
       .def("as_Space", &Space::as_Space, DOC(lasyten, Space, as_Space))
       .def(
         "sector_decomposition_where",

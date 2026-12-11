@@ -23,6 +23,7 @@ target_sources(_core
   symmetries/factors/py_no_symmetry.cpp
   symmetries/factors/py_u1.cpp
   symmetries/factors/py_zn.cpp
+  symmetries/factors/py_dipolar.cpp
   symmetries/factors/py_su2.cpp
   symmetries/factors/py_sun.cpp
   symmetries/factors/py_fermion_number.cpp

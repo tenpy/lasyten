@@ -99,6 +99,30 @@ lasyten.symmetries.U1
    :undoc-members:
    :show-inheritance:
 
+lasyten.symmetries.DipolarAbelianGroup
+--------------------------------------
+
+.. autoclass:: lasyten.symmetries.DipolarAbelianGroup
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+lasyten.symmetries.DipolarU1
+----------------------------
+
+.. autoclass:: lasyten.symmetries.DipolarU1
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
+lasyten.symmetries.DipolarZN
+----------------------------
+
+.. autoclass:: lasyten.symmetries.DipolarZN
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 lasyten.symmetries._SU2 (test-only)
 --------------------------------
 

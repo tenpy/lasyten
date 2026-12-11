@@ -7,6 +7,7 @@ Headers in ``include/lasyten/symmetries/factors/``.
 
    factors/no_symmetry
    factors/zn
+   factors/dipolar
    factors/u1
    factors/su2
    factors/sun

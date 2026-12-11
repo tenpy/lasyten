@@ -12,6 +12,7 @@ void bind_abelian_group(nb::module_& m);
 void bind_no_symmetry(nb::module_& m);
 void bind_u1(nb::module_& m);
 void bind_zn(nb::module_& m);
+void bind_dipolar(nb::module_& m);
 void bind_su2(nb::module_& m);
 void bind_sun(nb::module_& m);
 void bind_fermion_number(nb::module_& m);
@@ -41,6 +42,7 @@ bind_symmetries(nb::module_& m)
     bind_no_symmetry(m);
     bind_u1(m);
     bind_zn(m);
+    bind_dipolar(m);
     bind_su2(m);
     bind_sun(m);
     bind_fermion_number(m);

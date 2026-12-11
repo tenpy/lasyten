@@ -15,6 +15,9 @@ from .._core import (
     BaseSymmetry,  # noqa: F401
     BraidChiralityUnspecifiedError,  # noqa: F401
     BraidingStyle,  # noqa: F401
+    DipolarAbelianGroup,  # noqa: F401
+    DipolarU1,  # noqa: F401
+    DipolarZN,  # noqa: F401
     FermionNumber,  # noqa: F401
     FermionParity,  # noqa: F401
     FibonacciAnyonCategory,  # noqa: F401
@@ -51,6 +54,9 @@ __all__ = [
     'BaseSymmetry',
     'BraidChiralityUnspecifiedError',
     'BraidingStyle',
+    'DipolarAbelianGroup',
+    'DipolarU1',
+    'DipolarZN',
     'FermionNumber',
     'FermionParity',
     'FibonacciAnyonCategory',

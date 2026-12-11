@@ -190,6 +190,9 @@ class Space : public std::enable_shared_from_this<Space>
     /// indices.
     virtual Ptr drop_symmetry(std::optional<std::vector<int64>> which = std::nullopt) = 0;
 
+    /// The same space after a translation by ``dx``, see `BaseSymmetry::shift_sectors`.
+    Ptr shift_sectors(std::vector<int64> const& dx);
+
     /// Convert to (an appropriate subclass of) `Space`.
     Ptr as_Space();
 
