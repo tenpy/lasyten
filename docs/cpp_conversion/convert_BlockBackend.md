@@ -37,7 +37,7 @@ Related notes: [convert_Spaces.md](convert_Spaces.md) — `apply_basis_perm` now
 | `NumpyBlockBackend` | `lasyten/block_backends/numpy.py` | `include/lasyten/block_backend/numpy.h` | `src/block_backend/numpy.cpp` | `pybind/block_backend/py_numpy.cpp` |
 | `Dtype` | `lasyten/block_backends/dtypes.py` | `include/lasyten/block_backend/dtypes.h` | `src/block_backend/dtypes.cpp` | `pybind/block_backend/py_dtypes.cpp` |
 
-Trampolines (for Python subclasses of the ABCs): `pybind/block_backend/py_trampolines.hpp` (`PyBlockBackend`, `PyBlock`).
+Trampolines: the pybind11-era `PyBlockBackend` / `PyBlock` classes were removed in the nanobind port (see `pybind/block_backend/py_trampolines.hpp`); Python subclassing of the backend ABCs is unsupported until trampolines are restored (leftover #3).
 
 Python wiring:
 
@@ -62,7 +62,7 @@ Python still accepts `numbers.Number` in many tensor APIs; those call sites were
 ## Design decisions worth remembering
 
 - **Nested types.** `Block` and `Scalar` are nested under `BlockBackend` (exposed in Python as `BlockBackend.BlockCls` and `BlockBackend.Scalar`). `NumpyBlockBackend::Block` subclasses `BlockBackend::Block`.
-- **`py::smart_holder`.** Bindings use `py::class_<T, …, py::smart_holder>` so `shared_ptr` / trampolines work with pybind11 v3.
+- **`py::smart_holder` (pybind11 era).** Bindings used `py::class_<T, …, py::smart_holder>` so `shared_ptr` / trampolines worked with pybind11 v3. The nanobind port drops holders: `nb::class_<T>` with `std::shared_ptr<T>` across the boundary (see [convert_nanobind.md](convert_nanobind.md)).
 - **Factory, not free construction.** `NumpyBlockBackend::from_factory(device)` (and `from_factory_shared`) nearly-singletons backends per device; public ctor is protected. Base `BlockBackend::from_factory` dispatches by device string.
 - **Scalar-valued backend methods return `Scalar`.** Examples: `item`, `max`, `min`, `max_abs`, `norm`, `sum_all`, `trace_full`, `inner`, `get_block_element`, …
 - **`Dtype::Int64`.** Added so index-producing ops (notably `argsort` / `_argsort`) can return a `Block` of indices, not only float/complex/bool.
@@ -84,7 +84,7 @@ Python still accepts `numbers.Number` in many tensor APIs; those call sites were
 
 - Prefer a real C++ value type (here: `Scalar`) over returning `py::object` or bare floating types when the Python API mixed numbers and array scalars.
 - Nesting backend-specific `Block` under the concrete backend keeps the abstract `Block` API small while still allowing `dynamic_cast` / `NumpyBlockBackend::ptr(...)` in the numpy implementation.
-- Keep trampolines for ABCs that remaining Python backends (or user code) may subclass; make trampolines non-template (see existing `PyBlockBackend` / `PyBlock`).
+- Keep trampolines for ABCs that remaining Python backends (or user code) may subclass; make them non-template. (The pybind11-era `PyBlockBackend` / `PyBlock` were removed in the nanobind port — leftover #3.)
 - Expect substantial binding surface area for arithmetic dunders; mirror both Block–Block and Block–Scalar (and float/complex) overloads or Python will silently fall back to `NotImplemented`.
 - After swapping the public import to `_core`, run the full tensor/backend pytest suite early: most breakages showed up as missing Scalar/Block operator overloads rather than missing named methods.
 
@@ -106,7 +106,7 @@ Python still accepts `numbers.Number` in many tensor APIs; those call sites were
 - [x] `nb::ndarray` I/O for Eigen (`eigen_ndarray.h`) and native Numpy/Torch (`ndarray_dispatch.h`);
       `to_numpy` / `block_from_numpy` (`py::array`) remain on the C++ API (leftover #10 remainder:
       models DOF, JAX/TF tags)
-- [ ] Drop `PyBlockBackend` trampoline initially (tenpy does not subclass it)
+- [x] Drop `PyBlockBackend` trampoline initially (tenpy does not subclass it)
 - [ ] Default `"cpu"` → Eigen — **deferred** (leftover #5): Eigen suite is correct but ~6× slower
       than Numpy on tiny-block / densify-check paths; keep Numpy as `"cpu"` for now
 - [x] Gate Numpy/ArrayApi Python-dispatch backends (`LASYTEN_WITH_NUMPY_BACKEND`, marked transitional in `backend_factory.cpp`); removal + `"cpu"` switch still deferred (leftover #5)

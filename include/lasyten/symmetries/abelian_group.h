@@ -69,7 +69,7 @@ class AbelianGroup : public Group
     /// @f$ a @f$.
     ///
     /// @param a Note that this is the target sector of the map, not its subscript!
-    /// @returns The matrix elements as a [d_a, d_a] numpy array.
+    /// @returns The matrix elements as a [d_a, d_a] `FusionSymbol`.
     FusionSymbol Z_iso(Sector a) const override;
 };
 

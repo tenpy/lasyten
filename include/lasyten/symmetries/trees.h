@@ -224,9 +224,10 @@ class FusionTree
     /// Get the matrix elements of the map as a backend Block.
     ///
     /// If ``backend`` is null, uses `NumpyBlockBackend` on CPU.
-    /// Optional Python ``TensorBackend`` may be passed via the pybind binding instead.
+    /// Optional Python ``TensorBackend`` may be passed via the bindings instead.
     ///
-    /// @param backend The backend for the resulting block. By default, we return a numpy array.
+    /// @param backend The backend for the resulting block. If null, a `NumpyBlockBackend` block on
+    /// CPU.
     /// @param dtype The dtype for the resulting block. By default, inferred from the symmetry
     /// @param understood_braiding For symmetries with non-trivial (but symmetric) braiding, e.g.
     /// fermions, the resulting dense block does no longer capture the braiding statistics
@@ -235,7 +236,7 @@ class FusionTree
     /// e.g. explicit swap gates. When using the result, special care needs to be taken regarding
     /// the leg order. To avoid this pitfall, we raise an error by default. Set this flag to
     /// ``True`` to disable the error. It is then your responsibility to take care of leg orders
-    /// and braids. See `swap_gate_numpy` for manipulations on these dense blocks.
+    /// and braids. See `lasyten.testing.swap_gate_numpy` for manipulations on these dense blocks.
     /// @returns The matrix elements with axes ``[m_a1, m_a2, ..., m_aJ, m_c]``.
     [[nodiscard]] BlockBackend::BlockPtr to_dense_block(BlockBackend* backend = nullptr,
                                                         std::optional<Dtype> dtype = std::nullopt,

@@ -2,15 +2,15 @@
 
 ## Status
 
-**Done for monkey-patch.** C++ `SymmetryFactor` + trampoline; `BaseSymmetry` and `SymmetryFactor` imported from `_core` in `_symmetries.py`. `pytest tests/python_tests/test_symmetries.py`: 48 passed, 1 skipped.
+**Done for monkey-patch.** C++ `SymmetryFactor` (pybind11-era trampoline removed in the nanobind port — leftover #3); `BaseSymmetry` and `SymmetryFactor` imported from `_core` in `_symmetries.py`. `pytest tests/python_tests/test_symmetries.py`: 48 passed, 1 skipped.
 
 Python `Group` / concretes / product `Symmetry` still subclass the C++ bases. Next Layer 2 step: convert `Group` → `AbelianGroup` → concretes → product `Symmetry`.
 
 ### Pitfalls fixed during monkey-patch
 
 - `py::reinterpret_steal` on owning `py::object` temporaries → use `.cast<py::array>()`.
-- Do not trampoline methods bound as `def_property_readonly` (`is_abelian`, …) — `PYBIND11_OVERRIDE` then raises `TypeError: bool is not an instance of function`.
-- `super()._c_symbol` from a Python override re-enters the trampoline; use module helper `_default_c_symbol` instead.
+- (pybind11 era) Do not trampoline methods bound as `def_property_readonly` (`is_abelian`, …) — `PYBIND11_OVERRIDE` then raised `TypeError: bool is not an instance of function`. Trampolines were dropped in the nanobind port (leftover #3).
+- (pybind11 era) `super()._c_symbol` from a Python override re-entered the trampoline; use module helper `_default_c_symbol` instead.
 - Finite `num_sectors` must cast to Python `int` (stored as `float64` in C++).
 - `fusion_outcomes_broadcast` must throw `AssertionError`, not C `assert` (Debug abort).
 
@@ -23,7 +23,7 @@ Python `Group` / concretes / product `Symmetry` still subclass the C++ bases. Ne
 | declaration | `include/lasyten/symmetries/symmetry_factor.h` |
 | definition | `src/symmetries/symmetry_factor.cpp` |
 | pybind11 binding | `pybind/symmetries/py_symmetry_factor.cpp` |
-| trampoline | `PySymmetryFactor` in `pybind/symmetries/py_trampolines.hpp` |
+| trampoline | none (removed in nanobind port; leftover #3) |
 | first line of docstring | Base class for symmetries that impose a block-structure on tensors |
 
 ## Design notes
@@ -39,6 +39,6 @@ Python `Group` / concretes / product `Symmetry` still subclass the C++ bases. Ne
 - [x] initial setup / planning
 - [x] declaration draft + improve
 - [x] definitions + compile
-- [x] bindings + trampoline
+- [x] bindings + trampoline (trampoline removed in nanobind port — leftover #3)
 - [x] monkey-patch BaseSymmetry + SymmetryFactor; pytest
 - [ ] remove Python SymmetryFactor (and BaseSymmetry) leftovers when hierarchy is fully C++

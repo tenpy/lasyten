@@ -1010,12 +1010,12 @@ class AbelianLegPipe : public ElementarySpace
     ///     In particular, these are such that the pipe, as an `ElementarySpace`, is isomorphic
     ///     to their tensor product ``TensorProduct(legs)``, i.e. has the same
     ///     `sector_decomposition`.
-    /// sector_strides : 1D numpy array of int
+    /// sector_strides : `std::vector<int64>`
     ///     Strides for the shape ``[leg.num_sectors for leg in self.legs]``. Is either C-style or
     ///     F-style, depending on `combine_cstyle`. This allows one-to-one mapping between
     ///     multi-indices (one block_ind per space) to a single index.
     ///     Used in `combine_legs`.
-    /// fusion_outcomes_sort : 1D numpy array of int
+    /// fusion_outcomes_sort : `std::vector<int64>`
     ///     The permutation that sorts the list of fusion outcomes.
     ///     To calculate the `sector_decomposition` of the pipe, we go through all combinations
     ///     of sectors from the `legs` in F-style order, i.e. varying sectors from the first leg
@@ -1023,7 +1023,7 @@ class AbelianLegPipe : public ElementarySpace
     ///     single sector in the abelian case assumed here. The resulting list of fused sectors is
     ///     in general neither sorted nor unique. This permutation (stable) sorts the resulting
     ///     list. We use F-style to match the sorting convention of `block_ind_map`.
-    /// block_ind_map_slices : 1D numpy array of int
+    /// block_ind_map_slices : `std::vector<int64>`
     ///     Slices for embedding the unique fused sectors in the sorted list of all fusion
     ///     outcomes. Shape is ``(K,)`` where ``K == pipe.num_sectors + 1``. Fusing all sectors
     ///     from the `sector_decomposition` of all legs and sorting the outcomes gives a list which
@@ -1077,12 +1077,12 @@ class AbelianLegPipe : public ElementarySpace
 /// Convert a tensor leg to a `Space` (identity if it already is one).
 [[nodiscard]] Space::Ptr as_space(Leg const& leg);
 
-/// The swap gate (numpy representation of the braid) between two legs.
+/// The swap gate between two legs, as dense topological data.
 ///
 /// Axes of the result are ``[W, V, W*, V*]``. Accepts plain `LegPipe`\ s (recursively)
 /// as well as `ElementarySpace`\ s; an `AbelianLegPipe` is treated as an
 /// `ElementarySpace` (matching Python ``isinstance``).
-/// The swap gate (numpy representation of the braid).
+/// The swap gate, as dense topological data.
 ///
 ///     |   V   W
 ///     |   │   │
@@ -1100,8 +1100,7 @@ class AbelianLegPipe : public ElementarySpace
 ///     The swap gate for single sectors.
 [[nodiscard]] FusionSymbol swap_gate(Leg::Ptr V, Leg::Ptr W);
 
-/// The topological twist on a whole space, as a numpy matrix with axes ``[V, V*]``.
-/// The topological twist on a whole space, as numpy representation.
+/// The topological twist on a whole space, as dense topological data with axes ``[V, V*]``.
 ///
 /// @returns
 ///

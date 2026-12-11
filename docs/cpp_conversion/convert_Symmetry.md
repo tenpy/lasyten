@@ -8,7 +8,7 @@ Codegen `gen_cpp_declaration --py-name Symmetry` fails with `KeyError: 'BaseSymm
 
 ### Pitfalls fixed during monkey-patch
 
-- `SymmetryFactor::as_Symmetry` / `__mul__` must not use `shared_from_this()` with smart_holder trampolines (`bad_weak_ptr`). Bindings take `py::object self` and `cast<SymmetryFactor::Ptr>()`.
+- `SymmetryFactor::as_Symmetry` / `__mul__` must not use `shared_from_this()` via trampolines (`bad_weak_ptr`). Bindings take the object and cast to `SymmetryFactor::Ptr()`.
 - `liblasyten` must not `py::cast` `Sector` / `SectorArray` without type casters — use `sector_numpy.h` helpers (`sector_to_numpy` / `sector_array_from_numpy`).
 - `is_valid_sector` / `are_valid_sectors` bindings: invalid Python types → `False` (match Python), not a cast `TypeError`.
 - Product `fusion_tensor_dtype`: read each factor’s dtype via Python `attr` (class attributes on subclasses); C++ `optional` member may be empty.
@@ -39,7 +39,7 @@ Codegen `gen_cpp_declaration --py-name Symmetry` fails with `KeyError: 'BaseSymm
 ## Dependencies
 
 - Done: `Sector`, `SectorArray`, styles, exceptions, `BaseSymmetry`, `SymmetryFactor`, `Dtype`, product `Symmetry`.
-- Still Python: `Group` → `AbelianGroup` → concretes / anyons (held via `PySymmetryFactor`).
+- Still Python: nothing in the symmetry hierarchy — `Group` / `AbelianGroup` / concretes / anyons are C++ too (imported from `_core` in `_symmetries.py`).
 
 ## TODO checklist
 
@@ -49,7 +49,7 @@ Codegen `gen_cpp_declaration --py-name Symmetry` fails with `KeyError: 'BaseSymm
 - [x] improve declaration
 - [x] definitions + compile
 - [x] improve definitions
-- [x] pybind11 bindings (no trampoline)
+- [x] pybind11 bindings (no trampoline; later ported to nanobind)
 - [x] monkey-patch `from .._core import Symmetry`; update `as_Symmetry`
 - [x] pytest `test_symmetries.py`
 - [x] remove Python `Symmetry` class body

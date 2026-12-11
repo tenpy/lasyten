@@ -132,7 +132,7 @@ class Symmetry : public BaseSymmetry
     FusionSymbol _r_symbol(Sector a, Sector b, Sector c) const override;
     /// Internal implementation of `fusion_tensor`. Can assume that inputs are valid.
     FusionSymbol _fusion_tensor(Sector a, Sector b, Sector c, bool Z_a, bool Z_b) const override;
-    /// The swap gate (numpy representation of the braid) of single sectors.
+    /// The swap gate of single sectors, as dense topological data.
     ///
     ///     |   a   b
     ///     |   │   │
@@ -144,7 +144,7 @@ class Symmetry : public BaseSymmetry
     ///     |   │   │
     ///     |   b   a
     ///
-    /// @returns A numpy representation of the above tensor with axes ``[b, a, b*, a*]``.
+    /// @returns The dense topological data of the above tensor with axes ``[b, a, b*, a*]``.
     FusionSymbol swap_gate(Sector a, Sector b) const override;
     /// The Z isomorphism @f$ Z_{\bar{a}} : \bar{a}^* \to a @f$.
     ///
@@ -163,7 +163,7 @@ class Symmetry : public BaseSymmetry
     /// @f$ a @f$.
     ///
     /// @param a Note that this is the target sector of the map, not its subscript!
-    /// @returns The matrix elements as a [d_a, d_a] numpy array.
+    /// @returns The matrix elements as a [d_a, d_a] `FusionSymbol`.
     FusionSymbol Z_iso(Sector a) const override;
 
     std::string repr() const;

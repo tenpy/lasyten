@@ -90,7 +90,7 @@ class BaseSymmetry : public std::enable_shared_from_this<BaseSymmetry>
     ///
     /// Internal fusion tensor; inputs assumed valid.
     virtual FusionSymbol _fusion_tensor(Sector a, Sector b, Sector c, bool Z_a, bool Z_b) const;
-    /// The swap gate (numpy representation of the braid) of single sectors.
+    /// The swap gate of single sectors, as dense topological data.
     virtual FusionSymbol swap_gate(Sector a, Sector b) const;
     /// The Z isomorphism @f$ Z_{\bar{a}} : \bar{a}^* \to a @f$.
     ///
@@ -109,7 +109,7 @@ class BaseSymmetry : public std::enable_shared_from_this<BaseSymmetry>
     /// @f$ a @f$.
     ///
     /// @param a Note that this is the target sector of the map, not its subscript!
-    /// @returns The matrix elements as a [d_a, d_a] numpy array.
+    /// @returns The matrix elements as a [d_a, d_a] `FusionSymbol`.
     virtual FusionSymbol Z_iso(Sector a) const;
     /// Assume there are finitely many sectors, return all of them.
     ///

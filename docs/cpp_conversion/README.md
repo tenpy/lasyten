@@ -17,6 +17,7 @@ Active follow-up after the pybind11-era C++ conversion and MI cleanup (#254):
 | [convert_EigenBlockBackend.md](convert_EigenBlockBackend.md) | Native Eigen/LAPACK CPU BlockBackend + `nb::ndarray` I/O |
 | [convert_nanobind_tenpy.md](convert_nanobind_tenpy.md) | Required TeNPy `v2_main` downstream changes |
 | [convert_BlockBackend.md](convert_BlockBackend.md) | BlockBackend status + #255 follow-ups |
+| [models_blockbackend_gaps.md](models_blockbackend_gaps.md) | Models-on-blocks gap analysis (leftover #1 / #10): remaining numpy ops + hotspots |
 | [convert_spaces_MI.md](convert_spaces_MI.md) | Spaces MI removal (nanobind prerequisite) |
 
 
@@ -138,6 +139,7 @@ Branch: `convert_models`. Overview: [convert_models.md](convert_models.md).
 - **lasyten/models/degrees_of_freedom.py** — `Site`, `DegreeOfFreedom`, DOF classes (`SpinDOF`, `ClockDOF`, `AnyonDOF`, `OccupationDOF`, `BosonicDOF`, `FermionicDOF`), `ALL_SPECIES`. **C++ + monkey-patched** — [convert_Site.md](convert_Site.md), DOF composition — [convert_SiteDOF.md](convert_SiteDOF.md).
 - **lasyten/models/sites.py** — Concrete sites (`SpinSite`, `SpinlessBosonSite`, `SpinlessFermionSite`, `SpinHalfFermionSite`, anyon sites, …). **C++ + monkey-patched**.
 - **lasyten/models/couplings.py** — `Coupling`, factory functions (`spin_spin_coupling`, `hopping`, …). **C++ + monkey-patched**; `tenpy_models.py` remains Python.
+- Remaining numpy / `py::array` work in models is analysed in [models_blockbackend_gaps.md](models_blockbackend_gaps.md).
 - **lasyten/models/tenpy_models.py** — TenPy model helpers (~130 lines). **Still Python** (out of scope).
 
 ## C++ layout
