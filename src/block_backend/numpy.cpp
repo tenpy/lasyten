@@ -1174,6 +1174,12 @@ NumpyBlockBackend::to_dtype(const BlockCPtr& a, Dtype dtype)
     /* converted from following python code:
      * return np.asarray(a, dtype=self.backend_dtype_map[dtype])
      */
+    if (a->dtype() == dtype) {
+        if (auto owned =
+              std::dynamic_pointer_cast<Block>(std::const_pointer_cast<BlockBackend::Block>(a))) {
+            return owned;
+        }
+    }
     return wrap(np_attr("asarray")(obj(a), dtype::to_numpy_dtype(dtype)));
 }
 

@@ -369,6 +369,7 @@ make(Dtype d, Shape s)
 BPtr
 copy_of(const Blk& a)
 {
+    // Deep-copy the buffer (by-value vector ctor); do not share with ``a``.
     return std::make_shared<Blk>(a.dtype(), a.shape(), a.bytes());
 }
 
@@ -378,7 +379,19 @@ with_shape(const Blk& a, Shape s)
     if (prod(s) != a.numel())
         throw std::invalid_argument("can not view block of shape " + shape_str(a.shape()) +
                                     " as shape " + shape_str(s));
-    return std::make_shared<Blk>(a.dtype(), std::move(s), a.bytes());
+    // Contiguous reshape / axis insert-squeeze: share the buffer (numpy-style view).
+    return std::make_shared<Blk>(a.dtype(), std::move(s), a.shared_bytes());
+}
+
+/// Reuse the caller's ``shared_ptr`` when it already owns an Eigen block; else copy metadata+data.
+BPtr
+alias_eigen_block(const BlockCPtr& a, const Blk& b)
+{
+    if (auto owned =
+          std::dynamic_pointer_cast<Blk>(std::const_pointer_cast<BlockBackend::Block>(a))) {
+        return owned;
+    }
+    return copy_of(b);
 }
 
 Scalar
@@ -816,6 +829,113 @@ struct IndexPlan
     Shape result_shape;
     std::vector<int64> offsets; // source offsets (elements) in C-order of the result
 };
+
+/// Unit-step slice-only view: ``starts`` / ``counts`` per axis of ``shape``.
+/// Used to avoid building a full offset table in ``make_index_plan`` for the
+/// common abelian combine/split path (all ``AxisSlice``, step 1).
+struct UnitStepSlices
+{
+    Shape starts;
+    Shape counts;
+};
+
+/// Parse ``key`` as unit-step slices (padding trailing axes with full slices).
+/// Returns nullopt if any indexer is an int/array or a non-unit step.
+std::optional<UnitStepSlices>
+try_unit_step_slices(const Shape& shape, std::span<const BlockIndex> key)
+{
+    const int64 nd = static_cast<int64>(shape.size());
+    UnitStepSlices out;
+    out.starts.assign(static_cast<std::size_t>(nd), 0);
+    out.counts.assign(static_cast<std::size_t>(nd), 0);
+    std::size_t ki = 0;
+    for (int64 ax = 0; ax < nd; ++ax) {
+        BlockBackend::AxisSlice sl = BlockBackend::AxisSlice::all();
+        if (ki < key.size()) {
+            auto const* sp = std::get_if<BlockBackend::AxisSlice>(&key[ki]);
+            if (!sp)
+                return std::nullopt;
+            sl = *sp;
+            ++ki;
+        }
+        SliceInfo si = normalize_slice(sl, shape[static_cast<std::size_t>(ax)]);
+        if (si.step != 1)
+            return std::nullopt;
+        out.starts[static_cast<std::size_t>(ax)] = si.start;
+        out.counts[static_cast<std::size_t>(ax)] = si.count;
+    }
+    if (ki != key.size())
+        return std::nullopt;
+    return out;
+}
+
+/// Copy ``src`` (contiguous, shape ``counts``) into / out of a unit-step
+/// rectangular region of ``parent`` (shape ``parent_shape``, C-order).
+template<class T>
+void
+copy_unit_step_region(T* parent,
+                      const Shape& parent_shape,
+                      const UnitStepSlices& view,
+                      T* contig,
+                      bool parent_is_dst)
+{
+    const int64 nd = static_cast<int64>(parent_shape.size());
+    if (nd == 0) {
+        if (parent_is_dst)
+            parent[0] = contig[0];
+        else
+            contig[0] = parent[0];
+        return;
+    }
+    if (prod(view.counts) == 0)
+        return;
+
+    const Shape parent_st = c_strides(parent_shape);
+    int64 base = 0;
+    for (int64 ax = 0; ax < nd; ++ax)
+        base +=
+          view.starts[static_cast<std::size_t>(ax)] * parent_st[static_cast<std::size_t>(ax)];
+
+    // Strides of the subtensor inside the parent.
+    Shape sub_st(static_cast<std::size_t>(nd));
+    for (int64 ax = 0; ax < nd; ++ax)
+        sub_st[static_cast<std::size_t>(ax)] = parent_st[static_cast<std::size_t>(ax)];
+    const Shape contig_st = c_strides(view.counts);
+
+    // Fast path: innermost axis is contiguous in the parent → memcpy rows.
+    if (sub_st[static_cast<std::size_t>(nd - 1)] == 1) {
+        const int64 inner = view.counts[static_cast<std::size_t>(nd - 1)];
+        const std::size_t bytes = static_cast<std::size_t>(inner) * sizeof(T);
+        if (nd == 1) {
+            if (parent_is_dst)
+                std::memcpy(parent + base, contig, bytes);
+            else
+                std::memcpy(contig, parent + base, bytes);
+            return;
+        }
+        Shape outer(view.counts.begin(), view.counts.end() - 1);
+        Shape outer_parent_st(sub_st.begin(), sub_st.end() - 1);
+        Shape outer_contig_st(contig_st.begin(), contig_st.end() - 1);
+        strided_loop<2>(outer,
+                        std::array<Shape, 2>{ outer_parent_st, outer_contig_st },
+                        [&](int64, const std::array<int64, 2>& o) {
+                            if (parent_is_dst)
+                                std::memcpy(parent + base + o[0], contig + o[1], bytes);
+                            else
+                                std::memcpy(contig + o[1], parent + base + o[0], bytes);
+                        });
+        return;
+    }
+
+    strided_loop<2>(view.counts,
+                    std::array<Shape, 2>{ sub_st, contig_st },
+                    [&](int64, const std::array<int64, 2>& o) {
+                        if (parent_is_dst)
+                            parent[base + o[0]] = contig[o[1]];
+                        else
+                            contig[o[1]] = parent[base + o[0]];
+                    });
+}
 
 struct IdxItem
 {
@@ -1507,14 +1627,22 @@ unravel(int64 flat, const Shape& shape)
 EigenBlockBackend::Block::Block(Dtype dtype, std::vector<int64> shape)
   : dtype_(dtype)
   , shape_(std::move(shape))
+  , data_(std::make_shared<std::vector<std::byte>>())
 {
     for (int64 s : shape_)
         if (s < 0)
             throw std::invalid_argument("negative dimension in block shape");
-    data_.assign(static_cast<size_t>(numel()) * dtype::itemsize(dtype_), std::byte{ 0 });
+    data_->assign(static_cast<size_t>(numel()) * dtype::itemsize(dtype_), std::byte{ 0 });
 }
 
 EigenBlockBackend::Block::Block(Dtype dtype, std::vector<int64> shape, std::vector<std::byte> data)
+  : Block(dtype, std::move(shape), std::make_shared<std::vector<std::byte>>(std::move(data)))
+{
+}
+
+EigenBlockBackend::Block::Block(Dtype dtype,
+                                std::vector<int64> shape,
+                                std::shared_ptr<std::vector<std::byte>> data)
   : dtype_(dtype)
   , shape_(std::move(shape))
   , data_(std::move(data))
@@ -1522,13 +1650,16 @@ EigenBlockBackend::Block::Block(Dtype dtype, std::vector<int64> shape, std::vect
     for (int64 s : shape_)
         if (s < 0)
             throw std::invalid_argument("negative dimension in block shape");
-    if (data_.size() != static_cast<size_t>(numel()) * dtype::itemsize(dtype_))
+    if (!data_)
+        throw std::invalid_argument("EigenBlockBackend::Block: null shared buffer");
+    if (data_->size() != static_cast<size_t>(numel()) * dtype::itemsize(dtype_))
         throw std::invalid_argument("EigenBlockBackend::Block: buffer size does not match shape");
 }
 
 #if LASYTEN_HAS_PYTHON
 EigenBlockBackend::Block::Block(const py::array& arr)
   : dtype_(Dtype::Float64)
+  , data_(std::make_shared<std::vector<std::byte>>())
 {
     try {
         dtype_ = dtype::from_numpy_dtype(arr.dtype());
@@ -1552,15 +1683,15 @@ EigenBlockBackend::Block::Block(const py::array& arr)
     shape_.resize(static_cast<size_t>(arr.ndim()));
     for (py::ssize_t i = 0; i < arr.ndim(); ++i)
         shape_[static_cast<size_t>(i)] = static_cast<int64>(arr.shape(i));
-    data_.resize(static_cast<size_t>(numel()) * dtype::itemsize(dtype_));
+    data_->resize(static_cast<size_t>(numel()) * dtype::itemsize(dtype_));
     visit_dtype(dtype_, [&](auto tag) {
         using T = decltype(tag);
         // C-contiguous copy with forced cast, independent of the layout of ``arr``
         auto c = py::array_t<T, py::array::c_style | py::array::forcecast>::ensure(arr);
         if (!c)
             throw std::invalid_argument("EigenBlockBackend::Block: could not convert array");
-        if (!data_.empty())
-            std::memcpy(data_.data(), c.data(), data_.size());
+        if (!data_->empty())
+            std::memcpy(data_->data(), c.data(), data_->size());
     });
 }
 #endif // LASYTEN_HAS_PYTHON
@@ -1593,8 +1724,8 @@ EigenBlockBackend::Block::to_numpy() const
     visit_dtype(dtype_, [&](auto tag) {
         using T = decltype(tag);
         py::array_t<T> arr(shp);
-        if (!data_.empty())
-            std::memcpy(arr.mutable_data(), data_.data(), data_.size());
+        if (!data_->empty())
+            std::memcpy(arr.mutable_data(), data_->data(), data_->size());
         res = std::move(arr);
     });
     return res;
@@ -1610,6 +1741,18 @@ EigenBlockBackend::Block::to_numpy(Dtype dtype) const
 BlockCPtr
 EigenBlockBackend::Block::get_item(std::span<const BlockIndex> key) const
 {
+    if (auto view = try_unit_step_slices(shape_, key)) {
+        BPtr res = make(dtype_, view->counts);
+        visit_dtype(dtype_, [&](auto tag) {
+            using T = decltype(tag);
+            copy_unit_step_region<T>(const_cast<T*>(data<T>()),
+                                     shape_,
+                                     *view,
+                                     res->data<T>(),
+                                     /*parent_is_dst=*/false);
+        });
+        return res;
+    }
     IndexPlan plan = make_index_plan(shape_, key);
     BPtr res = make(dtype_, plan.result_shape);
     visit_dtype(dtype_, [&](auto tag) {
@@ -1703,6 +1846,17 @@ void
 EigenBlockBackend::Block::set_item(std::span<const BlockIndex> key,
                                    const BlockBackend::Block& value)
 {
+    if (auto view = try_unit_step_slices(shape_, key)) {
+        CBPtr v = coerce(value);
+        CBPtr vc = as_dtype(*v, dtype_);
+        CBPtr vb = broadcast_to(*vc, view->counts);
+        visit_dtype(dtype_, [&](auto tag) {
+            using T = decltype(tag);
+            copy_unit_step_region<T>(
+              data<T>(), shape_, *view, const_cast<T*>(vb->data<T>()), /*parent_is_dst=*/true);
+        });
+        return;
+    }
     IndexPlan plan = make_index_plan(shape_, key);
     CBPtr v = coerce(value);
     CBPtr vc = as_dtype(*v, dtype_);
@@ -1743,7 +1897,8 @@ EigenBlockBackend::Block::set_item(py::object key, py::object value)
         np_value = (*bound_ptr<BlockBackend::Scalar>(value)).to_numpy();
     arr.attr("__setitem__")(key_blocks_to_numpy(key), np_value);
     Blk updated(arr);
-    data_ = cast_copy(updated, dtype_)->bytes();
+    // Detach from any reshape views and take the updated buffer.
+    data_ = cast_copy(updated, dtype_)->shared_bytes();
 }
 #endif // LASYTEN_HAS_PYTHON
 
@@ -1961,7 +2116,7 @@ EigenBlockBackend::Block::save_hdf5(lasyten::hdf5::Saver& saver,
     const std::size_t nbytes = buf.nbytes();
     buf.storage = std::shared_ptr<std::uint8_t[]>(new std::uint8_t[nbytes ? nbytes : 1]);
     if (nbytes > 0)
-        std::memcpy(buf.storage.get(), data_.data(), nbytes);
+        std::memcpy(buf.storage.get(), data_->data(), nbytes);
     saver.save_array(subpath + std::string("arr"), buf);
 }
 
@@ -2175,7 +2330,12 @@ EigenBlockBackend::block_from_numpy(const py::array& a,
 BlockPtr
 EigenBlockBackend::to_dtype(const BlockCPtr& a, Dtype dtype)
 {
-    return cast_copy(eb_ref(a), dtype);
+    const Blk& b = eb_ref(a);
+    if (b.dtype() == dtype) {
+        // Same dtype: alias ownership instead of copying the buffer (cast_copy always copied).
+        return alias_eigen_block(a, b);
+    }
+    return cast_copy(b, dtype);
 }
 
 BlockPtr
@@ -2352,6 +2512,9 @@ EigenBlockBackend::reshape(const BlockCPtr& a, const std::vector<int64>& shape)
                                         " into shape " + shape_str(shape));
         s[unknown] = b.numel() / known;
     }
+    if (s == b.shape()) {
+        return alias_eigen_block(a, b);
+    }
     return with_shape(b, std::move(s));
 }
 
@@ -2359,7 +2522,18 @@ BlockPtr
 EigenBlockBackend::permute_axes(const BlockCPtr& a, const std::vector<int64>& permutation)
 {
     const Blk& b = eb_ref(a);
-    return permute_copy(b, validate_permutation(permutation, b.ndim()));
+    auto const perm = validate_permutation(permutation, b.ndim());
+    bool identity = true;
+    for (size_t i = 0; i < perm.size(); ++i) {
+        if (perm[i] != static_cast<int64>(i)) {
+            identity = false;
+            break;
+        }
+    }
+    if (identity) {
+        return alias_eigen_block(a, b);
+    }
+    return permute_copy(b, perm);
 }
 
 BlockPtr

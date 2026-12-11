@@ -71,6 +71,14 @@ option(LASYTEN_WITH_PYTHON
 # Only effective with LASYTEN_WITH_PYTHON=ON and a CPython >= 3.12 (otherwise silently OFF).
 # pybind11 can not be used with Py_LIMITED_API; liblasyten does not use it anymore.
 option(LASYTEN_STABLE_ABI "Build _core against the Python Stable ABI (abi3, Python >= 3.12)" ON)
+# BLAS/LAPACK for EigenBlockBackend: default to the netlib ABI (libblas/liblapack) so the
+# implementation underneath can be swapped (conda libblas=*=*mkl|openblas|blis, distro
+# alternatives, etc.) without rebuilding. Set LASYTEN_BLAS_VENDOR to link a vendor by name,
+# or pass -DBLA_VENDOR=... (FindBLAS) which always wins over this option.
+set(LASYTEN_BLAS_VENDOR "Generic" CACHE STRING
+  "BLAS/LAPACK to link: Generic (netlib ABI, default), MKL, OpenBLAS, AOCL, or AOCL_mt")
+set_property(CACHE LASYTEN_BLAS_VENDOR PROPERTY STRINGS
+  Generic MKL OpenBLAS AOCL AOCL_mt)
 # The Python-dispatch CPU backends (NumpyBlockBackend, ArrayApiBlockBackend) are transitional
 # (convert_nanobind.md leftover #5): EigenBlockBackend ("eigen") is the preferred CPU backend and
 # TorchBlockBackend the GPU one. Turning this OFF drops numpy.cpp / array_api.cpp (and their
@@ -185,17 +193,54 @@ endif()
 # #####################################################################
 # EigenBlockBackend (src/block_backend/eigen.cpp) is always built, independent of
 # LASYTEN_WITH_PYTHON: Eigen for products / matrix functions, LAPACKE for
-# SVD / QR / eigh / eig. conda-forge ships Eigen (header-only) and either OpenBLAS or
-# MKL as liblapack/libblas; both provide the LAPACKE symbols.
+# SVD / QR / eigh / eig. conda-forge ships Eigen (header-only) and a BLAS/LAPACK
+# implementation behind the netlib sonames (libblas/liblapack); those provide
+# LAPACKE symbols for OpenBLAS and MKL alike.
 find_package(Eigen3 REQUIRED NO_MODULE)
+# Resolve BLA_VENDOR for FindBLAS/FindLAPACK.
+# - Explicit -DBLA_VENDOR=... (cache or command line) always wins.
+# - Else map LASYTEN_BLAS_VENDOR (default Generic = netlib ABI).
+# Vendor shortcuts: MKL → Intel10_64_dyn (libmkl_rt); AOCL / AOCL_mt → CMake's
+# AOCL FindBLAS names (AOCL-BLIS ± multithreaded).
+if(BLA_VENDOR)
+  message(STATUS
+    "BLAS/LAPACK: using BLA_VENDOR=${BLA_VENDOR} "
+    "(overrides LASYTEN_BLAS_VENDOR=${LASYTEN_BLAS_VENDOR})")
+else()
+  if(LASYTEN_BLAS_VENDOR STREQUAL "Generic")
+    set(BLA_VENDOR Generic)
+  elseif(LASYTEN_BLAS_VENDOR STREQUAL "MKL")
+    set(BLA_VENDOR Intel10_64_dyn)
+  elseif(LASYTEN_BLAS_VENDOR STREQUAL "OpenBLAS")
+    set(BLA_VENDOR OpenBLAS)
+  elseif(LASYTEN_BLAS_VENDOR STREQUAL "AOCL")
+    set(BLA_VENDOR AOCL)
+  elseif(LASYTEN_BLAS_VENDOR STREQUAL "AOCL_mt")
+    set(BLA_VENDOR AOCL_mt)
+  else()
+    message(FATAL_ERROR
+      "Unknown LASYTEN_BLAS_VENDOR='${LASYTEN_BLAS_VENDOR}'. "
+      "Use Generic, MKL, OpenBLAS, AOCL, or AOCL_mt (or set -DBLA_VENDOR=...).")
+  endif()
+  message(STATUS
+    "BLAS/LAPACK: LASYTEN_BLAS_VENDOR=${LASYTEN_BLAS_VENDOR} → BLA_VENDOR=${BLA_VENDOR}")
+endif()
 find_package(LAPACK REQUIRED)
 find_path(LASYTEN_LAPACKE_INCLUDE_DIR lapacke.h
   HINTS "$ENV{CONDA_PREFIX}" "${CMAKE_PREFIX_PATH}"
   PATH_SUFFIXES include include/openblas openblas
   REQUIRED)
+# Debian/Ubuntu ship LAPACKE as a separate liblapacke; conda MKL (mkl_rt) and
+# some OpenBLAS builds already export LAPACKE_* from LAPACK_LIBRARIES.
+find_library(LASYTEN_LAPACKE_LIBRARY NAMES lapacke openblas
+  HINTS "$ENV{CONDA_PREFIX}" "${CMAKE_PREFIX_PATH}"
+  PATH_SUFFIXES lib lib64)
 cmake_print_variables(Eigen3_VERSION)
 cmake_print_variables(LAPACK_LIBRARIES)
 cmake_print_variables(LASYTEN_LAPACKE_INCLUDE_DIR)
+cmake_print_variables(LASYTEN_LAPACKE_LIBRARY)
+cmake_print_variables(BLA_VENDOR)
+cmake_print_variables(LASYTEN_BLAS_VENDOR)
 
 if(NOT LASYTEN_WITH_PYTHON)
   # NOTE: keep this in sync with src/CMakeLists.txt (LASYTEN_PYTHON_API_SOURCES) and
@@ -364,6 +409,15 @@ target_compile_definitions(lasyten PUBLIC
 # Native EigenBlockBackend: Eigen and LAPACK/BLAS (LAPACKE for SVD/QR/eigh/eig, BLAS for
 # Eigen's dense products).
 target_link_libraries(lasyten PUBLIC Eigen3::Eigen LAPACK::LAPACK)
+if(LASYTEN_LAPACKE_LIBRARY)
+  # Avoid double-linking when FindLAPACK already resolved the same OpenBLAS/MKL so.
+  get_filename_component(_lasyten_lapacke_name "${LASYTEN_LAPACKE_LIBRARY}" NAME)
+  string(FIND "${LAPACK_LIBRARIES}" "${_lasyten_lapacke_name}" _lasyten_lapacke_in_lapack)
+  if(_lasyten_lapacke_in_lapack LESS 0)
+    target_link_libraries(lasyten PUBLIC "${LASYTEN_LAPACKE_LIBRARY}")
+    message(STATUS "Linking LAPACKE: ${LASYTEN_LAPACKE_LIBRARY}")
+  endif()
+endif()
 target_include_directories(lasyten PRIVATE "${LASYTEN_LAPACKE_INCLUDE_DIR}")
 # Route Eigen's dense products through the BLAS that LAPACK::LAPACK links.
 set_source_files_properties(

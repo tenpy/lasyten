@@ -316,7 +316,7 @@ class DiagonalTensor : public SymmetricTensor
     /// e.g. explicit swap gates. When using the result, special care needs to be taken regarding
     /// the leg order. To avoid this pitfall, we raise an error by default. Set this flag to
     /// ``True`` to disable the error. It is then your responsibility to take care of leg orders
-    /// and braids. See `swap_gate_numpy` for manipulations on these dense blocks.
+    /// and braids. See `lasyten.testing.swap_gate_numpy` for manipulations on these dense blocks.
     [[nodiscard]] BlockBackend::BlockPtr to_dense_block(
       std::optional<std::vector<std::variant<int64, std::string>>> leg_order = std::nullopt,
       std::optional<Dtype> dtype = std::nullopt,
@@ -565,7 +565,7 @@ class Identity : public DiagonalTensor
     /// e.g. explicit swap gates. When using the result, special care needs to be taken regarding
     /// the leg order. To avoid this pitfall, we raise an error by default. Set this flag to
     /// ``True`` to disable the error. It is then your responsibility to take care of leg orders
-    /// and braids. See `swap_gate_numpy` for manipulations on these dense blocks.
+    /// and braids. See `lasyten.testing.swap_gate_numpy` for manipulations on these dense blocks.
     [[nodiscard]] BlockBackend::BlockPtr to_dense_block(
       std::optional<std::vector<std::variant<int64, std::string>>> leg_order = std::nullopt,
       std::optional<Dtype> dtype = std::nullopt,

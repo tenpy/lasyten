@@ -30,6 +30,37 @@ Or as a module::
 
     python -m benchmark.run_benchmarks --devices cpu --dims 32,64 --numpy-ref
 
+GPU (ROCm / CUDA Torch)
+~~~~~~~~~~~~~~~~~~~~~~~
+
+Host micromamba Torch builds are CPU-only. On this machine the local AMD GPU
+(``cuda:0`` via ROCm) is available inside the sibling ``lasyten-docker`` ROCm
+image. Use the wrapper so results bind-mount back to the host::
+
+    # list devices inside the container
+    benchmark/run_docker.sh rocm --list-devices
+
+    # torch CPU vs GPU on the same ROCm stack
+    benchmark/run_docker.sh rocm -- python -m benchmark.run_benchmarks \
+        --ops tdot,svd,eigh,combine_legs,split_legs \
+        --cases nosym,u1,su2 \
+        --symmetry-backends no_symmetry,abelian,fusion_tree \
+        --block-backends torch \
+        --devices cpu,cuda:0 \
+        --dims 16,32,64,128,256 \
+        --warmup 2 --repeats 5 \
+        --max-ram 32GB \
+        --output benchmark/results/rocm_torch_cpu_gpu.json
+
+The suite imports Torch *before* applying ``--max-ram`` so ROCm HIP libraries
+can mmap. Use a large finite cap (e.g. ``32GB``) on GPU sweeps: ``5GB`` is too
+small for Torch itself, while ``none`` can OOM on dense ``combine_legs`` /
+``split_legs`` at dim 256 (rank-4 ≈ 32 GiB).
+
+Rebuild the image after source changes (from ``../lasyten-docker``)::
+
+    ./build.sh rocm
+
 ``--max-ram`` defaults to ``5GB`` (``5 * 1024**3`` bytes). It caps the process address
 space, the same limit as ``ulimit -v``. If a lasyten configuration cannot allocate
 within the cap it is skipped. If only the dense ``--numpy-ref`` path fails, the
@@ -38,6 +69,7 @@ to disable the cap, or a larger value such as ``--max-ram 16GB`` when the machin
 can spare it.
 
 Then open ``benchmark/plot_results.ipynb`` and point ``RESULT_PATHS`` at the JSON file.
+The notebook has a **CPU vs GPU** section for torch ``cpu`` / ``cuda:0`` pairs.
 
 
 What is compared
@@ -77,6 +109,7 @@ Dense NumPy reference (``--numpy-ref``):
 Block backends / aliases (via ``lasyten.get_backend``):
 
 * ``numpy`` / ``cpu`` — NumPy on CPU
+* ``eigen`` — Eigen/LAPACK on CPU (pair with ``--devices cpu``)
 * ``torch`` — PyTorch (pass ``--devices cpu``, ``cuda:0``, or ``mps:0``)
 * ``gpu`` — Torch with default CUDA device (pair with ``--devices cuda:0``)
 * ``apple_silicon`` — Torch MPS (pair with ``--devices mps:0``)
@@ -93,7 +126,7 @@ Flag                          Meaning
 ``--ops``                     ``tdot``, ``svd``, ``eigh``, ``combine_legs``, ``split_legs``
 ``--cases``                   ``nosym``, ``u1``, ``su2``
 ``--symmetry-backends``       ``no_symmetry``, ``abelian``, ``fusion_tree``
-``--block-backends``          ``numpy``, ``torch``, ``cpu``, ``gpu``, ``apple_silicon``
+``--block-backends``          ``numpy``, ``torch``, ``eigen``, ``cpu``, ``gpu``, ``apple_silicon``
 ``--devices``                 e.g. ``cpu``, ``cuda:0``, ``mps:0``
 ``--dims``                    Target leg dimensions (actual dim may differ for charged cases)
 ``--dtype``                   ``float64`` (default), ``float32``, ``complex64``, ``complex128``
@@ -118,12 +151,23 @@ JSON layout::
         "lasyten_commit_id": "...",
         "hostname": "...",
         "started_at": "YYYY-MM-DDTHH:MM",
+        "environment": { "kind": "micromamba", "name": "dev", "prefix": "..." },
         "compile": { "cmake_build_type": "Debug", "...": "..." },
         "max_ram_bytes": 5368709120,
         "..."
       },
       "results": [ { "op": "tdot", "impl": "lasyten", "...": "..." }, ... ]
     }
+
+``environment.kind`` is ``venv``, ``micromamba``, ``mamba``, or ``conda`` when the
+interpreter prefix is one of those, and ``null`` otherwise (for example system
+Python). The name is ``CONDA_DEFAULT_ENV`` when that prefix is active, otherwise
+the directory under ``envs/``. Conda-family detection uses ``conda-meta`` on
+``sys.prefix``, so it still works when that env's Python is invoked by path.
+``micromamba`` / ``mamba`` / ``conda`` is chosen from the prefix path, then the
+active ``CONDA_EXE`` or ``MAMBA_EXE``, then the latest ``# cmd:`` line in
+``conda-meta/history``. ``MAMBA_EXE`` alone does not mark an environment: the
+micromamba shell hook sets it even for system Python.
 
 Each result row includes ``impl`` (``lasyten`` or ``numpy``), ``mean`` / ``median`` /
 ``min`` / ``stdev`` wall times, plus ``actual_dim``, ``num_blocks``, and backend metadata.

@@ -25,6 +25,9 @@ namespace lasyten {
 
 [[nodiscard]] bool is_permutation(std::vector<int64> const& perm);
 
+/// True iff ``perm[i] == i`` for all ``i`` (including the empty permutation).
+[[nodiscard]] bool is_identity_permutation(std::vector<int64> const& perm);
+
 /// Inverse of a permutation of ``range(len(perm))`` such that ``inv[perm[j]] == j``.
 [[nodiscard]] std::vector<int64> inverse_permutation(std::vector<int64> const& perm);
 
