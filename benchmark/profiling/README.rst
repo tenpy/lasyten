@@ -1,9 +1,15 @@
-LASyTen CPU profiling
-======================
+LASyTen profiling
+================
 
 Harness to sample the same ops as ``benchmark/`` (plus multi-leg ``tdot``) under
 ``perf`` / FlameGraph and ``py-spy``. Intended for RelWithDebInfo builds with
 frame pointers so call stacks through ``_core`` are readable.
+
+GPU workloads use ``--block-backend torch --device cuda:0``. Host micromamba
+Torch is CPU-only; run those through ``benchmark/run_docker.sh rocm`` (ROCm
+image). ``run_workload.py`` synchronizes CUDA/HIP before each timing sample.
+``perf`` / ``py-spy`` still profile the host process (CPU side of the launch);
+GPU kernel sampling needs ROCProfiler / similar and is out of scope here.
 
 Profile build
 -------------
@@ -66,6 +72,12 @@ Dry-run without sampling::
     python benchmark/profiling/run_workload.py \
       --workload combine_legs --case u1 --symmetry-backend fusion_tree \
       --block-backend eigen --dim 64 --iterations 200
+
+GPU hot loop (ROCm Docker; times include ``torch.cuda.synchronize``)::
+
+    benchmark/run_docker.sh rocm -- python benchmark/profiling/run_workload.py \
+      --workload tdot_matrix --case u1 --symmetry-backend abelian \
+      --block-backend torch --device cuda:0 --dim 128 --iterations 500
 
 Findings
 --------

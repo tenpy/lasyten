@@ -30,7 +30,7 @@ tag="run"
 args=("$@")
 for ((i = 0; i < ${#args[@]}; i++)); do
   case "${args[$i]}" in
-    --workload|--case|--symmetry-backend|--block-backend|--dim)
+    --workload|--case|--symmetry-backend|--block-backend|--device|--dim)
       if ((i + 1 < ${#args[@]})); then
         tag="${tag}_${args[$((i + 1))]}"
       fi

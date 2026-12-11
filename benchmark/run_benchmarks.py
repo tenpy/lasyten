@@ -237,6 +237,15 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as exc:
         print(exc, file=sys.stderr)
         return 2
+
+    # Probe devices (may import Torch) *before* RLIMIT_AS. ROCm/CUDA Torch needs to
+    # mmap large HIP/CUDA libs; applying a tight --max-ram first fails with
+    # "failed to map segment from shared object". Oversized tensor allocs are still
+    # skipped later once the cap is installed.
+    devices = parse_csv_list(args.devices)
+    for device in devices:
+        _ = device_available(device)
+
     installed_ram = _install_ram_limit(requested_ram)
 
     configs, skipped = _iter_configs(args)
