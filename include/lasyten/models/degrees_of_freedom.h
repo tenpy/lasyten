@@ -179,6 +179,11 @@ class Site : public std::enable_shared_from_this<Site>
     /// same dimension (dropping all symmetry information).
     void change_leg(ElementarySpace::Ptr new_leg = nullptr);
 
+    /// The same site after a translation by ``dx``, see `BaseSymmetry::shift_sectors`.
+    ///
+    /// The result is always a plain `Site`, since subclasses can not represent a shifted leg.
+    [[nodiscard]] Ptr shifted(std::vector<int64> const& dx) const;
+
     /// Add an operator to the `onsite_operators`.
     ///
     /// If `hc` is not specified, infer the hermitian-conjugate name by comparing this operator's

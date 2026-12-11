@@ -565,6 +565,22 @@ Site::change_leg(ElementarySpace::Ptr new_leg)
     }
 }
 
+Site::Ptr
+Site::shifted(std::vector<int64> const& dx) const
+{
+    auto res = std::make_shared<Site>(*this);
+    // change_leg modifies OccupationDOFs, so they can not be shared
+    for (auto& [name, dof] : res->dofs) {
+        if (auto bosonic = std::dynamic_pointer_cast<BosonicDOF>(dof)) {
+            dof = std::make_shared<BosonicDOF>(*bosonic);
+        } else if (auto fermionic = std::dynamic_pointer_cast<FermionicDOF>(dof)) {
+            dof = std::make_shared<FermionicDOF>(*fermionic);
+        }
+    }
+    res->change_leg(std::dynamic_pointer_cast<ElementarySpace>(leg->shift_sectors(dx)));
+    return res;
+}
+
 void
 Site::add_onsite_operator(std::string const& name,
                           py::object op,

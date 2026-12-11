@@ -940,6 +940,15 @@ Space::as_ElementarySpace(bool is_dual_)
 }
 
 Space::Ptr
+Space::shift_sectors(std::vector<int64> const& dx)
+{
+    SectorMapFn sector_map = [this, &dx](SectorArray const& sectors) {
+        return symmetry->shift_sectors(sectors, dx);
+    };
+    return change_symmetry(symmetry, std::move(sector_map), /*injective=*/true);
+}
+
+Space::Ptr
 Space::shared_space()
 {
     return shared_from_this();
