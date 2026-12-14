@@ -394,6 +394,11 @@ In Python, ``leg_A`` / ``leg_B`` are ``int | str``.
                R"pydoc(
 In Python, ``which_leg`` is ``int | str``.
 )pydoc"));
+    m.def("shift_sectors",
+          &shift_sectors,
+          nb::arg("tensor"),
+          nb::arg("dx"),
+          DOC(lasyten, shift_sectors));
     m.def(
       "permute_legs",
       [](TensorCPtr tensor,

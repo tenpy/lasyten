@@ -349,6 +349,13 @@ void check_same_legs(TensorCPtr t1, TensorCPtr t2);
 /// @see flip_bond_duality, dagger_factorization
 [[nodiscard]] TensorPtr flip_leg_duality(TensorCPtr tensor, LegRef which_leg);
 
+/// The same tensor after a translation by ``dx``, see `BaseSymmetry::shift_sectors`.
+///
+/// Every leg is replaced by ``leg.shift_sectors(dx)``, while the numerical entries, e.g. from
+/// `Tensor::to_numpy`, stay the same. If the symmetry has a `trivial_shift`, `tensor` itself is
+/// returned. Only supported by the `AbelianBackend`, and not for `LegPipe` legs.
+[[nodiscard]] TensorPtr shift_sectors(TensorCPtr tensor, std::vector<int64> const& dx);
+
 /// Permute the legs of a tensor by braiding legs and bending lines.
 ///
 /// Graphically (note that we ignore the `levels` graphically and do not draw braid

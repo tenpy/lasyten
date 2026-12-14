@@ -169,6 +169,12 @@ TensorBackend::test_mask_sanity(MaskCPtr a)
         throw std::runtime_error("wrong tensor data type");
 }
 
+std::tuple<TensorBackend::DataPtr, TensorProduct::Ptr, TensorProduct::Ptr>
+TensorBackend::shift_sectors(TensorCPtr /*a*/, SectorMapFn const& /*sector_map*/)
+{
+    throw NotImplemented("shift_sectors for backends other than the AbelianBackend");
+}
+
 Leg::Ptr
 TensorBackend::make_pipe(std::vector<Leg::Ptr> legs, bool is_dual, Leg::Ptr pipe)
 {

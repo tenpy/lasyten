@@ -684,6 +684,13 @@ class TensorBackend : public std::enable_shared_from_this<TensorBackend>
     /// Assumes that `a` and `b` are on the same device.
     virtual DataPtr scale_axis(TensorCPtr a, DiagonalTensorCPtr b, int64 leg) = 0;
 
+    /// Implementation of `shift_sectors`, with the `sector_map` applied to all legs.
+    ///
+    /// Returns ``data, codomain, domain``. Only implemented by the `AbelianBackend`.
+    virtual std::tuple<DataPtr, TensorProduct::Ptr, TensorProduct::Ptr> shift_sectors(
+      TensorCPtr a,
+      SectorMapFn const& sector_map);
+
     /// Split (multiple) product space legs.
     ///
     /// @param a The tensor to split legs on.

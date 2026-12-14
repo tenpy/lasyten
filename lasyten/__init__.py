@@ -141,6 +141,7 @@ from .tensors import (
     real_if_close,
     scalar_multiply,
     scale_axis,
+    shift_sectors,
     slice_leg,
     # sparse
     sparse,
@@ -281,6 +282,7 @@ __all__ = [
     'scale_axis',
     'semion_category',
     'set_options',
+    'shift_sectors',
     'sites',
     'slice_leg',
     'sparse',

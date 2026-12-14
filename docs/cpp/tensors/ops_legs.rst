@@ -33,6 +33,9 @@ Free functions
 .. doxygenfunction:: lasyten::permute_legs
    :project: lasyten
 
+.. doxygenfunction:: lasyten::shift_sectors(TensorCPtr, std::vector<int64> const&)
+   :project: lasyten
+
 .. doxygenfunction:: lasyten::split_legs
    :project: lasyten
 

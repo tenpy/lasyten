@@ -358,6 +358,10 @@ class AbelianBackend : public TensorBackend
 
     DataPtr scale_axis(TensorCPtr a, DiagonalTensorCPtr b, int64 leg) override;
 
+    std::tuple<DataPtr, TensorProduct::Ptr, TensorProduct::Ptr> shift_sectors(
+      TensorCPtr a,
+      SectorMapFn const& sector_map) override;
+
     DataPtr split_legs(TensorCPtr a,
                        std::vector<int64> leg_idcs,
                        TensorProduct::Ptr new_codomain,

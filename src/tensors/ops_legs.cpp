@@ -2274,6 +2274,54 @@ flip_leg_duality(TensorCPtr tensor, LegRef which_leg)
     return res;
 }
 
+TensorPtr
+shift_sectors(TensorCPtr tensor, std::vector<int64> const& dx)
+{
+    if (!tensor) {
+        throw std::invalid_argument("shift_sectors() requires a non-null Tensor");
+    }
+    auto const symmetry = tensor->symmetry;
+    if (symmetry->trivial_shift || std::ranges::all_of(dx, [](int64 x) { return x == 0; })) {
+        return as_tensor_ptr(tensor);
+    }
+    if (auto c = as_Charged(tensor)) {
+        auto inv_part =
+          std::dynamic_pointer_cast<SymmetricTensor>(shift_sectors(c->invariant_part, dx));
+        return make_charged_native(std::move(inv_part), c->charged_state);
+    }
+    SectorMapFn sector_map = [symmetry, dx](SectorArray const& sectors) {
+        return symmetry->shift_sectors(sectors, dx);
+    };
+    auto [data, codomain, domain] = tensor->backend->shift_sectors(tensor, sector_map);
+    auto labels = tensor->labels.as_list();
+    if (auto m = as_Mask(tensor)) {
+        return std::make_shared<Mask>(std::move(data),
+                                      as_space(domain->factors.at(0)),
+                                      as_space(codomain->factors.at(0)),
+                                      m->is_projection,
+                                      tensor->backend,
+                                      symmetry,
+                                      std::move(labels),
+                                      tensor->device);
+    }
+    if (as_Diagonal(tensor)) {
+        return std::make_shared<DiagonalTensor>(std::move(data),
+                                                as_space(codomain->factors.at(0)),
+                                                tensor->backend,
+                                                symmetry,
+                                                std::move(labels));
+    }
+    if (!as_Symmetric(tensor)) {
+        throw std::invalid_argument("Invalid type for tensor. Expected a Tensor subtype");
+    }
+    return maybe_wrap_hidden(make_symmetric_native(std::move(data),
+                                                   std::move(codomain),
+                                                   std::move(domain),
+                                                   tensor->backend,
+                                                   std::move(labels)),
+                             /*wrap_if_hidden_labels=*/true);
+}
+
 std::pair<TensorPtr, TensorPtr>
 flip_bond_duality(TensorCPtr A, TensorCPtr B, LegRef leg_A, LegRef leg_B)
 {
