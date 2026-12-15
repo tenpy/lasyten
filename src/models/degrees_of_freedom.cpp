@@ -603,7 +603,7 @@ Site::add_onsite_operator(std::string const& name,
         }
     } else if (is_diagonal.has_value() && *is_diagonal) {
         py::object block = op.attr("copy")();
-        auto block_ptr = _real_if_exactly_real_block(
+        auto block_ptr = _normalize_dense_block_dtype(
           backend->block_backend->as_block(block, std::nullopt, default_device),
           *backend->block_backend,
           *symmetry());
@@ -619,7 +619,7 @@ Site::add_onsite_operator(std::string const& name,
         py::object block = op.attr("copy")();
         // Operators such as Sx = (Sp + Sm) / 2 are complex only because they were built together
         // with Sy. Real operators give real MPOs, which are much cheaper.
-        auto block_ptr = _real_if_exactly_real_block(
+        auto block_ptr = _normalize_dense_block_dtype(
           backend->block_backend->as_block(block, std::nullopt, default_device),
           *backend->block_backend,
           *symmetry());

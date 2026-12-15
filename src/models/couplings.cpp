@@ -501,9 +501,9 @@ Coupling::from_dense_block(py::object operator_,
     auto codomain = std::make_shared<TensorProduct>(co_domain);
     auto block = backend->block_backend->as_block(operator_, dtype, device);
     if (!dtype.has_value()) {
-        // Couplings such as S.S are complex only because Sy is. Demote before factorizing, so that
-        // the factors are real by construction and not by accident of a complex SVD.
-        block = _real_if_exactly_real_block(
+        // Couplings such as S.S are complex only because Sy is. Normalize before factorizing, so
+        // that the factors are real by construction and not by accident of a complex SVD.
+        block = _normalize_dense_block_dtype(
           std::move(block), *backend->block_backend, *sites.front()->symmetry());
     }
     auto op = SymmetricTensor::from_dense_block(std::move(block),

@@ -233,11 +233,15 @@ _check_compatible_legs(std::vector<Space::Ptr> const& legs1,
 }
 
 BlockBackend::BlockPtr
-_real_if_exactly_real_block(BlockBackend::BlockPtr block,
-                            BlockBackend& block_backend,
-                            Symmetry const& symmetry)
+_normalize_dense_block_dtype(BlockBackend::BlockPtr block,
+                             BlockBackend& block_backend,
+                             Symmetry const& symmetry)
 {
-    if (dtype::is_real(block_backend.get_dtype(block)) || symmetry.has_complex_topological_data) {
+    auto const dtype = block_backend.get_dtype(block);
+    if (symmetry.has_complex_topological_data) {
+        return dtype::is_real(dtype) ? block_backend.to_dtype(block, Dtype::Complex128) : block;
+    }
+    if (dtype::is_real(dtype)) {
         return block;
     }
     // A dense block is only equivalent to the reduced blocks if the fusion tensors are real.
