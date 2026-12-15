@@ -366,12 +366,18 @@ Syntax
   ``Tensor.legs``.
 - ``definition``: ``A:leg @ B:leg`` contracts two legs; ``A:leg -> new``
   leaves an open leg of the result.
-- ``dims``: optional symbols for a cost polynomial (used when optimizing
-  the contraction order).
-- ``order``: ``'greedy'`` (default), ``'optimal'``, ``'definition'``, or a
-  hard-coded tree. Instantiating a diagram with an optimized order can be
-  expensive: build it **once**, as a class or module attribute, and hard-code
-  ``order`` once you know it.
+- ``dims``: optional symbols for a cost polynomial (used when choosing the
+  contraction order).
+- ``order``: ``'greedy'`` (default), ``'definition'``, or a hard-coded tree.
+  ``'greedy'`` contracts first the pair of tensors whose result is smallest
+  relative to the two tensors it contracts (see
+  :class:`~lasyten.tensors.PlanarDiagram`), which is cheap for small
+  diagrams. Build the diagram **once**, as a class or module attribute, and
+  hard-code ``order`` for hot paths.
+- ``dim_sizes``: optional typical size of each dimension symbol, e.g.
+  ``dict(chi=256, d=2, w=5)``, used to choose the greedy order. Recommended if
+  the dimensions differ a lot, e.g. ``chi >> d, w``. Without it, all dimensions
+  are taken to be equal.
 
 The result of :meth:`~lasyten.tensors.PlanarDiagram.evaluate` is determined
 only up to a cyclic permutation of the open legs. Bring it to a definite
