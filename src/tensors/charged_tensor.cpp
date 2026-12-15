@@ -6,6 +6,7 @@
 #include <lasyten/tensors/hidden_leg_tensor.h>
 #include <lasyten/tensors/ops_algebra.h>
 #include <lasyten/tensors/ops_legs.h>
+#include <lasyten/tensors/planar.h>
 #include <lasyten/tools.h>
 #include <lasyten/tools/warn.h>
 
@@ -473,7 +474,8 @@ ChargedTensor::copy(bool deep,
 Tensor::Ptr
 ChargedTensor::dagger() const
 {
-    // Match free-function dagger(ChargedTensor); dagger the invariant part in C++.
+    // The free function dagger(ChargedTensor) delegates here.
+    // Mirror the invariant part; this puts the charge leg to codomain[0], i.e. top-left.
     auto labs = invariant_part->labels.as_list();
     LegLabelList dual_rev;
     dual_rev.reserve(labs.size());
@@ -488,10 +490,28 @@ ChargedTensor::dagger() const
                                                      symmetry,
                                                      std::move(dual_rev));
     inv_sym->labels[0] = _CHARGE_LEG_LABEL;
-    auto moved = move_leg(inv_sym, 0, std::nullopt, 0, std::nullopt, BendRight{ true });
+    // Restore the ChargedTensor layout: charge leg back to domain[0], i.e. bottom-left. The mirror
+    // keeps the charge leg on the left side, next to codomain[0], so this is a planar rotation
+    // of the charge leg: it crosses no other leg. It must not be a braid around the other legs,
+    // which would contribute the topological twist of the charge sector (a sign for odd fermion
+    // parity).
+    // Written as a planar permutation (the other legs keep their cyclic order) so that this
+    // cannot silently become a braid.
+    auto const num_legs = inv_sym->num_legs;
+    auto const num_cod = inv_sym->num_codomain_legs();
+    std::vector<LegRef> new_codomain;
+    for (int64 i = 1; i < num_cod; ++i) {
+        new_codomain.emplace_back(i);
+    }
+    std::vector<LegRef> new_domain{ LegRef(int64{ 0 }) };
+    for (int64 i = num_legs - 1; i >= num_cod; --i) {
+        new_domain.emplace_back(i);
+    }
+    auto moved = planar_permute_legs(inv_sym, std::move(new_codomain), std::move(new_domain));
     auto moved_sym = std::dynamic_pointer_cast<SymmetricTensor>(moved);
     if (!moved_sym) {
-        throw std::runtime_error("ChargedTensor::dagger: expected SymmetricTensor after move_leg");
+        throw std::runtime_error(
+          "ChargedTensor::dagger: expected SymmetricTensor after planar_permute_legs");
     }
     BlockBackend::BlockPtr cs = backend->block_backend->conj(charged_state);
     return std::get<ChargedTensor::Ptr>(from_invariant_part(moved_sym, cs));

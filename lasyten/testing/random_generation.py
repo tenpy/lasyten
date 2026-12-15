@@ -308,6 +308,7 @@ def random_tensor(
     cls: type[tensors.Tensor] = tensors.SymmetricTensor,
     allow_basis_perm: bool = True,
     use_pipes: bool | float = False,
+    random_charge: bool = True,
     np_random=np.random.default_rng(),
 ):
     """Generate a random tensor.
@@ -730,17 +731,29 @@ def random_tensor(
     if cls is tensors.ChargedTensor:
         # Prefer a one-dimensional charge leg so ops that only support dim==1
         # (almost_equal / linear_combination) remain testable.
-        try:
-            charge_leg = spaces.ElementarySpace.from_trivial_sector(1, symmetry=symmetry, is_dual=False)
-        except Exception:
-            charge_leg = random_ElementarySpace(
-                symmetry=symmetry,
-                max_sectors=1,
-                max_multiplicity=1,
-                is_dual=False,
-                allow_basis_perm=allow_basis_perm,
-                np_random=np_random,
-            )
+        # The sector of the charge leg is random, such that non-trivial charges (e.g. odd fermion
+        # parity, non-trivial topological twist) are tested; see tenpy/lasyten#203.
+        charge_leg = None
+        if random_charge:
+            for _ in range(10):
+                sector = random_symmetry_sectors(symmetry, 1, np_random=np_random)
+                if symmetry.batch_sector_dim(sector)[0] == 1:
+                    charge_leg = spaces.ElementarySpace.from_defining_sectors(
+                        symmetry, sector, np.ones(1, dtype=int), is_dual=False
+                    )
+                    break
+        if charge_leg is None:
+            try:
+                charge_leg = spaces.ElementarySpace.from_trivial_sector(1, symmetry=symmetry, is_dual=False)
+            except Exception:
+                charge_leg = random_ElementarySpace(
+                    symmetry=symmetry,
+                    max_sectors=1,
+                    max_multiplicity=1,
+                    is_dual=False,
+                    allow_basis_perm=allow_basis_perm,
+                    np_random=np_random,
+                )
         if charge_leg.dim == 1:
             charged_state = [1]
         else:

@@ -830,13 +830,8 @@ dagger(TensorCPtr tensor)
           std::move(data), s->domain, s->codomain, backend, std::move(dual_labs));
     }
     if (auto c = as_Charged(tensor)) {
-        SymmetricTensorPtr inv_part =
-          std::dynamic_pointer_cast<SymmetricTensor>(dagger(c->invariant_part));
-        inv_part->labels[0] = charge_leg_label();
-        inv_part = std::dynamic_pointer_cast<SymmetricTensor>(
-          move_leg_wrap(inv_part, 0, std::nullopt, 0, BendRight{ true }));
-        auto charged_state = c->backend->block_backend->conj(c->charged_state);
-        return make_charged_native(std::move(inv_part), std::move(charged_state));
+        // single implementation, see ChargedTensor::dagger
+        return c->dagger();
     }
     throw std::invalid_argument("Invalid type for tensor. Expected a Tensor subtype");
 }

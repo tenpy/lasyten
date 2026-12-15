@@ -1,0 +1,5 @@
+- Fix :func:`lasyten.dagger` (and ``.hc``) of a :class:`lasyten.ChargedTensor` whose charge sector has a non-trivial
+  topological twist, e.g. odd fermion parity, which returned ``-T^dagger`` instead of ``T^dagger`` (tenpy/lasyten#204).
+  The charge leg is now moved back by a planar rotation (a move that crosses no other leg) instead of a braid.
+- :func:`lasyten.testing.random_tensor` draws a random charge sector for :class:`lasyten.ChargedTensor`
+  (kwarg ``random_charge``, default ``True``), see tenpy/lasyten#203.

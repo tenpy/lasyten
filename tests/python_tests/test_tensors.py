@@ -22,8 +22,10 @@ from lasyten.symmetries import (
     AbelianLegPipe,
     DirectSumSpace,
     ElementarySpace,
+    FermionNumber,
     FermionParity,
     FibonacciAnyonCategory,
+    IsingAnyonCategory,
     LegPipe,
     NoSymmetry,
     SectorArray,
@@ -31,7 +33,10 @@ from lasyten.symmetries import (
     Symmetry,
     SymmetryError,
     TensorProduct,
+    ToricCodeCategory,
+    ZNAnyonCategory,
     is_leg_pipe,
+    semion_category,
 )
 from lasyten.tensors import ChargedTensor, DiagonalTensor, HiddenLegTensor, LegLabels, Mask, SymmetricTensor, Tensor
 from lasyten.tensors.planar import planar_almost_equal, planar_combine_legs, planar_partial_trace
@@ -47,6 +52,8 @@ from lasyten.tools.misc import duplicate_entries, inverse_permutation, iter_comm
 
 fermion_parity = FermionParity().as_Symmetry()
 fibonacci_anyon_category = FibonacciAnyonCategory(handedness='left').as_Symmetry()
+fermion_number = FermionNumber().as_Symmetry()
+u1_fermion_parity = U1() * FermionParity()
 no_symmetry = NoSymmetry().as_Symmetry()
 su2_symmetry = _SU2().as_Symmetry()
 u1_symmetry = U1().as_Symmetry()
@@ -2119,12 +2126,6 @@ def test_dagger(cls, cod, dom, make_compatible_tensor, np_random):
     T_labels = list('abcdefghi')[: cod + dom]
     T: Tensor = make_compatible_tensor(cod, dom, cls=cls, labels=T_labels)
 
-    if cls is ChargedTensor and not T.symmetry.has_symmetric_braid:
-        # TODO : should be ok to just choose levels, as long as charge leg is very top or very bot
-        with pytest.raises(BraidChiralityUnspecifiedError):
-            _ = tensors.dagger(T)
-        return
-
     how_to_call = np_random.choice(['dagger()', '.hc', '.dagger'])
     print(how_to_call)
     if how_to_call == 'dagger()':
@@ -2146,15 +2147,160 @@ def test_dagger(cls, cod, dom, make_compatible_tensor, np_random):
         res_np = res.to_numpy(understood_braiding=True)
         expect = np.conj(np.transpose(T_np, list(reversed(range(cod + dom)))))
 
-        if not T.symmetry.has_trivial_braid and cls is ChargedTensor:
-            # TODO this should not be the case....?
-            npt.assert_almost_equal(res_np, expect) or np.allclose(res_np, -expect)
-        else:
-            npt.assert_almost_equal(res_np, expect)
+        npt.assert_almost_equal(res_np, expect)
 
     double_dagger = res.dagger
     double_dagger.test_sanity()
     assert tensors.almost_equal(double_dagger, T)
+
+
+@pytest.mark.FusionTree
+@pytest.mark.parametrize(
+    'symmetry, charge_sector, leg_sectors',
+    [
+        # for fermions, the topological twist of the odd sectors is -1. The charge leg must not pick it up.
+        pytest.param(fermion_parity, [1], [[0], [1]], id='FermionParity-odd'),
+        pytest.param(fermion_parity, [0], [[0], [1]], id='FermionParity-even'),
+        pytest.param(fermion_number, [1], [[-1], [0], [1], [2]], id='FermionNumber-1'),
+        pytest.param(fermion_number, [2], [[-1], [0], [1], [2]], id='FermionNumber-2'),
+        pytest.param(u1_fermion_parity, [1, 1], [[0, 0], [1, 1], [-1, 1]], id='U1xFermionParity-(1,odd)'),
+        pytest.param(u1_fermion_parity, [2, 0], [[0, 0], [1, 1], [-1, 1]], id='U1xFermionParity-(2,even)'),
+        # controls without twist. For su2, the charge leg is two-dimensional.
+        pytest.param(u1_symmetry, [1], [[0], [1], [-1]], id='U1-1'),
+        pytest.param(su2_symmetry, [1], [[0], [1], [2]], id='SU2-spin-1/2'),
+    ],
+)
+@pytest.mark.parametrize('cod, dom', [(2, 2), (3, 0), (1, 1), (0, 3), (2, 1)])
+def test_dagger_charged_tensor_fixed_charge(symmetry, charge_sector, leg_sectors, cod, dom, block_backend, np_random):
+    """Dense oracle for ``dagger(ChargedTensor)`` with explicitly chosen, non-trivial charge sectors.
+
+    Regression test for tenpy/lasyten#204: the charge leg was bent to the right, which is a braid and
+    contributes the topological twist of the charge sector, e.g. ``dagger(T) == -T^dagger`` for odd fermion parity.
+    """
+    backend = get_backend('fusion_tree', block_backend)
+    sectors = np.array(leg_sectors)
+    legs = [
+        ElementarySpace.from_defining_sectors(symmetry, sectors, np.full(len(sectors), 2)) for _ in range(cod + dom)
+    ]
+    charge = ElementarySpace.from_defining_sectors(symmetry, np.array([charge_sector]), np.array([1]))
+    charged_state = np_random.normal(size=charge.dim) + 1.0j * np_random.normal(size=charge.dim)
+    T = ChargedTensor.from_block_func(
+        lambda size: backend.block_backend.block_from_numpy(
+            np_random.normal(size=size) + 1.0j * np_random.normal(size=size)
+        ),
+        charge=charge,
+        codomain=TensorProduct(legs[:cod], symmetry=symmetry),
+        domain=TensorProduct(legs[cod:], symmetry=symmetry),
+        charged_state=backend.block_backend.block_from_numpy(charged_state),
+        backend=backend,
+        labels=list('abcde')[: cod + dom],
+    )
+    T_np = T.to_numpy(understood_braiding=True)
+    assert np.linalg.norm(T_np) > 0  # nontrivial test
+    expect = np.conj(np.transpose(T_np, list(reversed(range(cod + dom)))))
+
+    for res in [tensors.dagger(T), T.hc]:
+        res.test_sanity()
+        assert res.codomain == T.domain
+        assert res.domain == T.codomain
+        npt.assert_almost_equal(res.to_numpy(understood_braiding=True), expect)
+    npt.assert_almost_equal(tensors.dagger(tensors.dagger(T)).to_numpy(understood_braiding=True), T_np)
+
+
+@pytest.mark.deselect_invalid_ChargedTensor_cases(get_cls=lambda kw: ChargedTensor)
+@pytest.mark.parametrize('cod, dom', [(2, 2), (3, 0), (1, 1), (0, 3), (2, 1)])
+def test_dagger_charged_tensor_inner_product(cod, dom, make_compatible_tensor):
+    """The dagger is compatible with the inner product: ``Tr(A^dagger B) == inner(A, B)``, and ``>= 0`` for A = B.
+
+    This needs no dense reference. Closing the mirror image of the invariant part of A with the invariant part
+    of B gives a mirror-symmetric diagram that equals ``inner(A, B)`` and is positive for B = A (in a unitary
+    spherical category). It picks up a topological twist of the charge sector if the charge leg is moved by a
+    braid (tenpy/lasyten#204).
+    The charge legs are one-dimensional and have a random sector, such that this includes odd fermion parity.
+    """
+    labels = list('abcde')[: cod + dom]
+    A: ChargedTensor = make_compatible_tensor(cod, dom, cls=ChargedTensor, labels=labels)
+    B: ChargedTensor = make_compatible_tensor(like=A, cls=ChargedTensor)
+    assert A.charge_leg.dim == 1  # charged_state = [1], so the invariant parts can be closed directly
+    for other in [A, B]:
+        A_dagger_inv = tensors.dagger(A).invariant_part
+        # mirror pairing of all legs, including the charge legs
+        closed = tensors.planar_contraction(
+            A_dagger_inv, other.invariant_part, [*A_dagger_inv.labels], [*reversed(labels), '#']
+        )
+        npt.assert_almost_equal(closed.to_numpy(), tensors.inner(A, other).to_numpy())
+        if other is A:
+            assert closed.to_numpy().real > 0
+            npt.assert_almost_equal(closed.to_numpy().imag, 0)
+
+
+@pytest.mark.FusionTree
+@pytest.mark.parametrize(
+    'symmetry, charge_sector',
+    [
+        # twist -1, symmetric braid
+        pytest.param(fermion_parity, [1], id='FermionParity-odd'),
+        # complex twists, non-symmetric braids. The ChargedTensor does not exist for these, but the mechanism does.
+        pytest.param(fibonacci_anyon_category, [1], id='Fibonacci-tau'),
+        pytest.param(SU2_kAnyonCategory(3).as_Symmetry(), [1], id='SU2_3-j=1/2'),
+        pytest.param(semion_category(), [1], id='semion'),
+        pytest.param(ZNAnyonCategory(3, 1).as_Symmetry(), [1], id='Z3anyon-1'),
+        pytest.param(IsingAnyonCategory(nu=1).as_Symmetry(), [1], id='Ising-sigma'),
+        # twist +1, but non-trivial braiding with the other sectors. Both bends agree, but the right one needs levels.
+        pytest.param(ToricCodeCategory().as_Symmetry(), [1, 0], id='ToricCode-e'),
+    ],
+)
+@pytest.mark.parametrize('q_level', [-100, 100], ids=['q-lowest', 'q-highest'])
+def test_move_charge_leg_planar_vs_braid(symmetry, charge_sector, q_level, block_backend, np_random):
+    """Locks the convention: planar rotation of the charge leg vs. moving it around the other legs.
+
+    ``X`` is an invariant part with charge leg ``q`` at ``domain[0]`` (on the left side, next to ``codomain[0]``).
+    ``dagger(X)`` has ``q`` at ``codomain[0]``. Moving it back to ``domain[0]`` ...
+
+    - ... as a planar rotation (crossing no other leg) is what ``dagger(ChargedTensor)`` does. It does not need levels,
+      and closing it with ``X`` gives ``inner(X, X) > 0``.
+    - ... as a braid around the other legs (``bend_right=True``) differs by the twist of ``q``, ``theta`` if
+      ``q`` is at the lowest level and ``conj(theta)`` if it is at the highest level.
+    """
+    backend = get_backend('fusion_tree', block_backend)
+    sectors = np.asarray(symmetry.all_sectors())
+    leg = ElementarySpace.from_defining_sectors(symmetry, sectors, np.full(len(sectors), 2))
+    charge = ElementarySpace.from_defining_sectors(symmetry, np.array([charge_sector]), np.array([1]))
+    X = SymmetricTensor.from_block_func(
+        lambda size: backend.block_backend.block_from_numpy(
+            np_random.normal(size=size) + 1.0j * np_random.normal(size=size)
+        ),
+        codomain=TensorProduct([leg, leg], symmetry=symmetry),
+        domain=TensorProduct([charge, leg], symmetry=symmetry),
+        backend=backend,
+        labels=['a', 'b', 'c', 'q'],
+    )
+    X_dagger = tensors.dagger(X)
+    assert X_dagger.labels == ['q*', 'c*', 'b*', 'a*']
+    assert X_dagger.codomain.num_factors == 2  # q* is codomain[0]
+
+    # planar rotation (crosses no other leg), same as what the ChargedTensor dagger does
+    planar = tensors.planar_permute_legs(X_dagger, codomain=['c*'], domain=['q*', 'a*', 'b*'])
+    assert planar.labels == ['c*', 'b*', 'a*', 'q*']
+    left_bend = tensors.move_leg(X_dagger, 'q*', domain_pos=0, bend_right=False)
+    assert tensors.almost_equal(planar, left_bend)
+
+    # closed diagram is mirror-symmetric, equals inner(X, X) and is positive
+    norm_sq = tensors.inner(X, X).to_numpy()
+    closed = tensors.planar_contraction(planar, X, ['a*', 'b*', 'c*', 'q*'], ['a', 'b', 'c', 'q'])
+    npt.assert_almost_equal(closed.to_numpy(), norm_sq)
+    assert norm_sq.real > 0
+
+    # moving the leg around the other legs gives the twist
+    levels = [q_level, *(k + 1 if q_level < 0 else -(k + 1) for k in range(3))]
+    braided = tensors.move_leg(X_dagger, 'q*', domain_pos=0, levels=levels, bend_right=True)
+    twist = symmetry.topological_twist(np.asarray(charge_sector))
+    expect = twist if q_level < 0 else np.conj(twist)
+    assert tensors.almost_equal(braided, expect * planar)
+    # for non-symmetric braids, the braid is not defined without levels
+    if not symmetry.has_symmetric_braid:
+        with pytest.raises(BraidChiralityUnspecifiedError):
+            _ = tensors.move_leg(X_dagger, 'q*', domain_pos=0, bend_right=True)
 
 
 @pytest.mark.parametrize(
@@ -3984,7 +4130,9 @@ def test_svd(cls, dom, cod, new_leg_dual, make_compatible_tensor):
             assert tensors.almost_equal(U_iso.hc @ U_iso, eye, allow_different_types=True)
             assert tensors.almost_equal(Vh @ Vh.hc, eye, allow_different_types=True)
 
-    assert did_any_nontrivial_trunction or isinstance(T, tensors.Mask)
+    # This only guards the quality of the random draw. A ChargedTensor with a random non-trivial charge sector can have
+    # few non-zero blocks, such that there is nothing to truncate (tenpy/lasyten#203).
+    assert did_any_nontrivial_trunction or isinstance(T, (tensors.Mask, ChargedTensor))
 
 
 @pytest.mark.deselect_invalid_ChargedTensor_cases(

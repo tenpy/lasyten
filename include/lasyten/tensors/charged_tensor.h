@@ -21,6 +21,13 @@ namespace lasyten {
 /// `SymmetricTensor`, which is invariant under the action, it transforms under the group
 /// representation associated with the sectors of the additional leg.
 ///
+/// **Position of the charge leg.** With the leg order ``[*codomain, *reversed(domain)]``, the
+/// charge leg is the last leg of the invariant part. It stays on the *left* side, next to
+/// ``codomain.spaces[0]``. Moving the charge leg between ``codomain[0]`` and ``domain[0]``
+/// (as in `dagger`) is a planar rotation, i.e. a move that crosses no other leg. A braid would
+/// cross the other legs and differs from the planar rotation by the topological twist of the
+/// charge sector (-1 for odd fermion parity).
+///
 /// To hide legs from algorithms without specifying a charged state, use `HiddenLegTensor`.
 ///
 /// @param invariant_part The symmetry-invariant part. the charge leg is the its
