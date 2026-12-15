@@ -4,6 +4,7 @@
 #include <lasyten/backends/backend_factory.h>
 #include <lasyten/config.h>
 #include <lasyten/symmetries/exceptions.h>
+#include <lasyten/symmetries/factors/dipolar.h>
 #include <lasyten/symmetries/factors/fermion_number.h>
 #include <lasyten/symmetries/factors/fermion_parity.h>
 #include <lasyten/symmetries/factors/no_symmetry.h>
@@ -565,6 +566,22 @@ Site::change_leg(ElementarySpace::Ptr new_leg)
     }
 }
 
+Site::Ptr
+Site::shifted(std::vector<int64> const& dx) const
+{
+    auto res = std::make_shared<Site>(*this);
+    // change_leg modifies OccupationDOFs, so they can not be shared
+    for (auto& [name, dof] : res->dofs) {
+        if (auto bosonic = std::dynamic_pointer_cast<BosonicDOF>(dof)) {
+            dof = std::make_shared<BosonicDOF>(*bosonic);
+        } else if (auto fermionic = std::dynamic_pointer_cast<FermionicDOF>(dof)) {
+            dof = std::make_shared<FermionicDOF>(*fermionic);
+        }
+    }
+    res->change_leg(std::dynamic_pointer_cast<ElementarySpace>(leg->shift_sectors(dx)));
+    return res;
+}
+
 void
 Site::add_onsite_operator(std::string const& name,
                           py::object op,
@@ -1065,6 +1082,9 @@ SpinDOF::conservation_law_to_symmetry(std::optional<std::string> conserve, bool 
     if (*conserve == "Sz" || *conserve == "U(1)" || *conserve == "U1") {
         return symmetry_from_factor(std::make_shared<U1>("2*Sz"));
     }
+    if (*conserve == "dipole") {
+        return symmetry_from_factor(std::make_shared<DipolarU1>("2*Sz"));
+    }
     if (*conserve == "parity" || *conserve == "Sz_parity" || *conserve == "Z_2" ||
         *conserve == "Z2") {
         return symmetry_from_factor(std::make_shared<ZN>(2, "Sz_parity"));
@@ -1444,6 +1464,9 @@ BosonicDOF::conservation_law_to_symmetry(py::object conserve)
         if (c == "N" || c == "Ntot" || c == "N_tot" || c == "U(1)" || c == "U1") {
             return symmetry_from_factor(std::make_shared<U1>("total_occupation"));
         }
+        if (c == "dipole") {
+            return symmetry_from_factor(std::make_shared<DipolarU1>("total_occupation"));
+        }
         if (c == "parity" || c == "P" || c == "Ptot" || c == "P_tot" || c == "Z_2" || c == "Z2") {
             return symmetry_from_factor(std::make_shared<ZN>(2, "total_occupation_parity"));
         }
@@ -1658,6 +1681,10 @@ FermionicDOF::conservation_law_to_symmetry(std::optional<std::string> conserve)
     }
     if (*conserve == "N" || *conserve == "Ntot" || *conserve == "N_tot") {
         return symmetry_from_factors({ std::make_shared<U1>("total_fermion_occupation"),
+                                       std::make_shared<FermionParity>("total_fermion_parity") });
+    }
+    if (*conserve == "dipole") {
+        return symmetry_from_factors({ std::make_shared<DipolarU1>("total_fermion_occupation"),
                                        std::make_shared<FermionParity>("total_fermion_parity") });
     }
     if (*conserve == "parity" || *conserve == "P" || *conserve == "Ptot" || *conserve == "P_tot") {

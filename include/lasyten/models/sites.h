@@ -19,11 +19,13 @@ namespace lasyten {
 ///     The total spin.
 /// double_total_spin : int
 ///     Twice the `S`. We store this in addition because it is an integer.
-/// conserve : Literal['SU(2)', 'Sz', 'parity', 'None']
+/// conserve : Literal['SU(2)', 'dipole', 'Sz', 'parity', 'None']
 ///     The symmetry to be conserved. We can conserve::
 ///
 ///         - SU(2), the full spin rotation symmetry (production ``SUN(N=2)`` by default;
 ///           pass ``use_test_su2=True`` for the test-only ``_SU2`` factor).
+///         - dipole (= dU(1) symmetry), the dipole moment of Sz in addition to Sz itself, with
+///           sector labels ``[2 * Sz, 0]``, see `Site::shifted`.
 ///         - Sz (= U(1) symmetry), with sector labels corresponding to ``2 * Sz``.
 ///         - Sz parity (= Z_2 symmetry), with sector labels corresponding to ``(Sz + S_tot) % 2``.
 ///         - nothing.

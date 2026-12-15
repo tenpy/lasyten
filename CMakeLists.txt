@@ -439,6 +439,7 @@ set(LASYTEN_MKDOC_HEADERS
   tensors/sparse.h
   tensors/planar.h
   tensors/krylov_based.h
+  symmetries/factors/dipolar.h
   symmetries/factors/fermion_number.h
   symmetries/factors/fermion_parity.h
   symmetries/factors/fibonacci_anyon_category.h

@@ -3192,6 +3192,37 @@ AbelianBackend::scale_axis(TensorCPtr a, DiagonalTensorCPtr b, int64 leg)
       make_data(common_dtype, a_data->device, std::move(res_blocks), res_block_inds, false));
 }
 
+std::tuple<TensorBackend::DataPtr, TensorProduct::Ptr, TensorProduct::Ptr>
+AbelianBackend::shift_sectors(TensorCPtr a, SectorMapFn const& sector_map)
+{
+    auto const old_legs = conventional_leg_order(a);
+    for (auto const& leg : old_legs) {
+        if (leg.is_pipe()) {
+            throw NotImplemented("shift_sectors for tensors with LegPipe legs");
+        }
+    }
+    auto codomain = std::dynamic_pointer_cast<TensorProduct>(
+      a->codomain->change_symmetry(a->symmetry, sector_map, /*injective=*/true));
+    auto domain = std::dynamic_pointer_cast<TensorProduct>(
+      a->domain->change_symmetry(a->symmetry, sector_map, /*injective=*/true));
+    auto const new_legs = conventional_leg_order(codomain, domain);
+    auto const data = data_from_tensor(a);
+    BlockInds block_inds = data->block_inds;
+    for (std::size_t n = 0; n < old_legs.size(); ++n) {
+        auto const new_space = as_space(new_legs[n]);
+        SectorArray const mapped = sector_map(as_space(old_legs[n])->sector_decomposition);
+        std::vector<int64> new_idcs(mapped.size());
+        for (std::size_t i = 0; i < mapped.size(); ++i) {
+            new_idcs[i] = new_space->sector_decomposition_where(mapped[i]).value();
+        }
+        for (std::size_t r = 0; r < block_inds.nrows(); ++r) {
+            block_inds(r, n) = new_idcs[static_cast<std::size_t>(block_inds(r, n))];
+        }
+    }
+    auto res = make_data(data->dtype, data->device, data->blocks, std::move(block_inds), false);
+    return { wrap(std::move(res)), std::move(codomain), std::move(domain) };
+}
+
 TensorBackend::DataPtr
 AbelianBackend::split_legs(TensorCPtr a,
                            std::vector<int64> leg_idcs,

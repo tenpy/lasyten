@@ -1,5 +1,6 @@
 #include <lasyten/models/sites.h>
 
+#include <lasyten/symmetries/factors/dipolar.h>
 #include <lasyten/symmetries/factors/fermion_parity.h>
 #include <lasyten/symmetries/factors/fibonacci_anyon_category.h>
 #include <lasyten/symmetries/factors/ising_anyon_category.h>
@@ -111,6 +112,12 @@ factor_is_u1(SymmetryFactor::Ptr const& factor)
 }
 
 bool
+factor_is_dipolar(SymmetryFactor::Ptr const& factor)
+{
+    return dynamic_cast<DipolarAbelianGroup const*>(factor.get()) != nullptr;
+}
+
+bool
 factor_is_zn(SymmetryFactor::Ptr const& factor)
 {
     return dynamic_cast<ZN const*>(factor.get()) != nullptr;
@@ -195,6 +202,13 @@ leg_from_spin_symmetry(Symmetry::Ptr sym, int64 two_S, int64 dim)
         auto np = numpy_module();
         auto sectors =
           np.attr("arange")(-two_S, two_S + 2, 2).attr("reshape")(py::make_tuple(-1, 1));
+        return ElementarySpace::from_basis(sym, sector_array_from_numpy(sectors));
+    }
+    if (factor_is_dipolar(factor)) {
+        auto np = numpy_module();
+        auto charges = np.attr("arange")(-two_S, two_S + 2, 2);
+        auto sectors =
+          np.attr("column_stack")(py::make_tuple(charges, np.attr("zeros_like")(charges)));
         return ElementarySpace::from_basis(sym, sector_array_from_numpy(sectors));
     }
     if (factor_is_zn(factor)) {
@@ -397,7 +411,7 @@ SpinlessBosonSite::prepare(py::object Nmax, py::object conserve)
         leg = ElementarySpace::from_basis(sym, sector_array_from_numpy(sectors));
     } else {
         auto const factor = first_factor(sym);
-        if (factor_is_u1(factor) || factor_is_zn(factor)) {
+        if (factor_is_u1(factor) || factor_is_dipolar(factor) || factor_is_zn(factor)) {
             bool const is_zn = factor_is_zn(factor);
             py::list sector_values;
             for (py::handle occ : iter_product_unpacked(state_ranges)) {
@@ -411,6 +425,9 @@ SpinlessBosonSite::prepare(py::object Nmax, py::object conserve)
                              .attr("reshape")(py::make_tuple(-1, 1));
             if (is_zn) {
                 sectors = np.attr("mod")(sectors, 2);
+            } else if (factor_is_dipolar(factor)) {
+                sectors =
+                  np.attr("column_stack")(py::make_tuple(sectors, np.attr("zeros_like")(sectors)));
             }
             leg = ElementarySpace::from_basis(sym, sector_array_from_numpy(sectors));
         } else if (factor_is_no_symmetry(factor)) {
@@ -515,7 +532,8 @@ SpinlessFermionSite::prepare(int64 num_species, py::object conserve)
         }
         auto sectors = np.attr("asarray")(sector_rows, py::arg("dtype") = "int");
         leg = ElementarySpace::from_basis(sym, sector_array_from_numpy(sectors));
-    } else if (factor_is_u1(first_factor(sym))) {
+    } else if (factor_is_u1(first_factor(sym)) || factor_is_dipolar(first_factor(sym))) {
+        bool const is_dipolar = factor_is_dipolar(first_factor(sym));
         py::list sector_values;
         for (py::handle occ : itertools_module().attr("product")(
                py::make_tuple(0, 1), py::arg("repeat") = num_species)) {
@@ -524,8 +542,12 @@ SpinlessFermionSite::prepare(int64 num_species, py::object conserve)
                 occ_list.append(x);
             }
             auto fermion_number = np.attr("sum")(occ_list);
-            sector_values.append(
-              py::make_tuple(fermion_number, np.attr("mod")(fermion_number, 2)));
+            auto parity = np.attr("mod")(fermion_number, 2);
+            if (is_dipolar) {
+                sector_values.append(py::make_tuple(fermion_number, 0, parity));
+            } else {
+                sector_values.append(py::make_tuple(fermion_number, parity));
+            }
         }
         auto sectors = np.attr("asarray")(sector_values, py::arg("dtype") = "int");
         leg = ElementarySpace::from_basis(sym, sector_array_from_numpy(sectors));

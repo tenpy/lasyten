@@ -707,6 +707,23 @@ Coupling::dagger(std::optional<std::string> new_name) const
     return Coupling(sites, dagger_factorization(factorization), new_name ? new_name : name);
 }
 
+Coupling
+Coupling::shifted(std::vector<int64> const& dx) const
+{
+    std::vector<Site::Ptr> new_sites;
+    new_sites.reserve(sites.size());
+    for (auto const& site : sites) {
+        new_sites.push_back(site->shifted(dx));
+    }
+    std::vector<SymmetricTensorPtr> new_factorization;
+    new_factorization.reserve(factorization.size());
+    for (auto const& W : factorization) {
+        new_factorization.push_back(
+          std::dynamic_pointer_cast<SymmetricTensor>(shift_sectors(W, dx)));
+    }
+    return Coupling(std::move(new_sites), std::move(new_factorization), name);
+}
+
 py::array
 Coupling::to_numpy(std::optional<std::vector<std::variant<int64, std::string>>> leg_order,
                    py::object dtype,

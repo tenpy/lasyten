@@ -148,6 +148,7 @@ bind_models_degrees_of_freedom(nb::module_& m)
         nb::arg("new_leg") = ElementarySpace::Ptr{},
         nb::rv_policy::reference_internal,
         DOC(lasyten, Site, change_leg))
+      .def("shifted", &Site::shifted, nb::arg("dx"), DOC(lasyten, Site, shifted))
       .def("add_onsite_operator",
            &Site::add_onsite_operator,
            nb::arg("name"),

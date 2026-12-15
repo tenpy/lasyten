@@ -93,6 +93,8 @@ class Symmetry : public BaseSymmetry
     ///
     /// subclasses my override this.
     SectorArray dual_sectors(SectorArray const& sectors) const override;
+    SectorArray shift_sectors(SectorArray const& sectors,
+                              std::vector<int64> const& dx) const override;
     /// Optimized version of self.n_symbol that assumes that c is a valid fusion outcome.
     ///
     /// If it is not, the results may be nonsensical. We do this for optimization purposes

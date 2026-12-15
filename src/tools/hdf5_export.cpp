@@ -13,6 +13,7 @@
 #if LASYTEN_WITH_TORCH_BACKEND
 #include <lasyten/block_backend/torch.h>
 #endif
+#include <lasyten/symmetries/factors/dipolar.h>
 #include <lasyten/symmetries/factors/fermion_number.h>
 #include <lasyten/symmetries/factors/fermion_parity.h>
 #include <lasyten/symmetries/factors/fibonacci_anyon_category.h>
@@ -340,6 +341,10 @@ symmetry_factor_class_name(SymmetryFactor const& factor)
         return "ZN";
     if (dynamic_cast<U1 const*>(&factor))
         return "U1";
+    if (dynamic_cast<DipolarZN const*>(&factor))
+        return "DipolarZN";
+    if (dynamic_cast<DipolarU1 const*>(&factor))
+        return "DipolarU1";
     if (dynamic_cast<NoSymmetry const*>(&factor))
         return "NoSymmetry";
 #if LASYTEN_HAS_PYTHON // _SU2 (test-only, su2.cpp) needs numpy
@@ -403,6 +408,12 @@ load_symmetry_factor(lasyten::hdf5::Loader& loader, std::string const& path)
               return std::static_pointer_cast<SymmetryFactor>(ZN::from_hdf5(loader, g, sub));
           if (cls == "U1")
               return std::static_pointer_cast<SymmetryFactor>(U1::from_hdf5(loader, g, sub));
+          if (cls == "DipolarZN")
+              return std::static_pointer_cast<SymmetryFactor>(
+                DipolarZN::from_hdf5(loader, g, sub));
+          if (cls == "DipolarU1")
+              return std::static_pointer_cast<SymmetryFactor>(
+                DipolarU1::from_hdf5(loader, g, sub));
           if (cls == "NoSymmetry")
               return std::static_pointer_cast<SymmetryFactor>(
                 NoSymmetry::from_hdf5(loader, g, sub));

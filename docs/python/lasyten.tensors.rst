@@ -179,6 +179,8 @@ Functions
 
 .. autofunction:: lasyten.tensors.scale_axis
 
+.. autofunction:: lasyten.tensors.shift_sectors
+
 .. autofunction:: lasyten.tensors.slice_leg
 
 .. autofunction:: lasyten.tensors.split_legs

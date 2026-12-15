@@ -77,6 +77,7 @@ bind_models_couplings(nb::module_& m)
            &Coupling::dagger,
            nb::arg("new_name").none() = nb::none(),
            "The hermitian conjugate of this coupling. Keeps the name unless `new_name` is given.")
+      .def("shifted", &Coupling::shifted, nb::arg("dx"), DOC(lasyten, Coupling, shifted))
       .def_prop_ro(
         "hc", [](Coupling const& self) { return self.dagger(); }, "Synonym for ``dagger()``.")
       .def("to_numpy",
