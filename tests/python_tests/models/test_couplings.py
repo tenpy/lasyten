@@ -11,6 +11,7 @@ from numpy import testing as npt
 
 import lasyten
 from lasyten import SymmetryError, backends, tensors
+from lasyten.block_backends.dtypes import Dtype
 from lasyten.models import couplings, degrees_of_freedom, sites
 from lasyten.models.couplings import heisenberg_coupling, spin_field_coupling
 from lasyten.models.sites import SpinSite
@@ -355,6 +356,81 @@ def test_spin_spin_coupling(any_backend, np_random):
                 npt.assert_almost_equal(evs, np.sort(Jz * expect_evs))
 
     check_coupling(couplings.spin_spin_coupling, site_num=2, invalid_site_nums=[1, 3], boson_fermion_mixing=False)
+
+
+# (conserve, Jx, Jy, Jz): the couplings must respect the symmetry
+real_spin_couplings = [
+    ('None', 0.7, 0.4, 0.3),
+    ('None', 0.5, 0.5, 0.0),
+    ('parity', 0.7, 0.4, 0.3),
+    ('Sz', 0.0, 0.0, 0.3),
+    ('Sz', 0.5, 0.5, 0.3),
+]
+
+
+@pytest.mark.parametrize('S', [0.5, 1])
+@pytest.mark.parametrize(('conserve', 'Jx', 'Jy', 'Jz'), real_spin_couplings)
+def test_spin_spin_coupling_is_real(conserve, Jx, Jy, Jz, S, any_backend):
+    """Sy is complex, but real couplings built from it are demoted to real dtype."""
+    if isinstance(any_backend, backends.NoSymmetryBackend) and conserve != 'None':
+        pytest.skip('NoSymmetryBackend can not conserve a symmetry')
+    site = SpinSite(S=S, conserve=conserve, backend=any_backend)
+    coupling = couplings.spin_spin_coupling([site, site], Jx=Jx, Jy=Jy, Jz=Jz)
+    assert all(W.dtype == Dtype.float64 for W in coupling.factorization)
+    assert coupling.to_tensor().dtype == Dtype.float64
+    # the dense tensor is the same as for the (complex) construction from the dense spin operators
+    ref_site = SpinSite(S=S, conserve='None')
+    ops = {name: ref_site.get_op(name).to_numpy() for name in ['Sx', 'Sy', 'Sz']}
+    expect = sum(J * np.einsum('ik,jl->ijkl', ops[name], ops[name]) for J, name in zip([Jx, Jy, Jz], ops))
+    dense = coupling.to_tensor().to_numpy(leg_order=['p0', 'p1', 'p0*', 'p1*'], understood_braiding=True)
+    npt.assert_allclose(dense, expect, atol=1e-14)
+
+
+@pytest.mark.parametrize('S', [0.5, 1])
+@pytest.mark.parametrize('conserve', ['None', 'Sz', 'parity'])
+def test_spin_field_coupling_dtype(conserve, S):
+    site = SpinSite(S=S, conserve=conserve)
+    assert couplings.spin_field_coupling([site], hz=0.3).factorization[0].dtype == Dtype.float64
+    if conserve == 'None':
+        assert couplings.spin_field_coupling([site], hx=0.3).factorization[0].dtype == Dtype.float64
+        # Sy has non-zero imaginary part
+        assert couplings.spin_field_coupling([site], hy=0.3).factorization[0].dtype == Dtype.complex128
+
+
+@pytest.mark.parametrize('S', [0.5, 1])
+def test_spin_spin_coupling_complex_prefactor_stays_complex(S):
+    site = SpinSite(S=S, conserve='None')
+    coupling = couplings.spin_spin_coupling([site, site], Jx=0.7, Jy=0.7, Jz=0.3, Jpm=0.5j)
+    assert all(W.dtype == Dtype.complex128 for W in coupling.factorization)
+    coupling = couplings.spin_spin_coupling([site, site], Jx=0.7, Jy=0.7, Jz=0.3, Jpm=0.5)
+    assert all(W.dtype == Dtype.float64 for W in coupling.factorization)
+
+
+def test_from_dense_block_demotes_exactly_real_operator_only_without_dtype(any_backend):
+    site = SpinSite(S=0.5, conserve='None', backend=any_backend)
+    sz = np.diag([0.5, -0.5])
+    # legs are [p0, p1, p1*, p0*]; complex dtype, but zero imaginary part
+    h = np.einsum('il,jk->ijkl', sz, sz).astype(np.complex128)
+    coupling = couplings.Coupling.from_dense_block(h, [site, site])
+    assert all(W.dtype == Dtype.float64 for W in coupling.factorization)
+    npt.assert_allclose(coupling.to_tensor().to_numpy(leg_order=['p0', 'p1', 'p1*', 'p0*']), h, atol=1e-14)
+    # an explicit dtype is respected
+    coupling = couplings.Coupling.from_dense_block(h, [site, site], dtype=Dtype.complex128)
+    assert all(W.dtype == Dtype.complex128 for W in coupling.factorization)
+    # no tolerance: a tiny imaginary part is kept
+    h_tiny = h.copy()
+    h_tiny[0, 0, 0, 0] += 1e-300j
+    coupling = couplings.Coupling.from_dense_block(h_tiny, [site, site])
+    assert all(W.dtype == Dtype.complex128 for W in coupling.factorization)
+
+
+def test_from_tensor_keeps_dtype(any_backend):
+    # Only dense input is demoted. A SymmetricTensor is the explicit choice of the caller.
+    site = SpinSite(S=0.5, conserve='None', backend=any_backend)
+    real = couplings.spin_spin_coupling([site, site], Jz=1.0).to_tensor()
+    assert real.dtype == Dtype.float64
+    coupling = couplings.Coupling.from_tensor(real.as_dtype(Dtype.complex128), [site, site])
+    assert all(W.dtype == Dtype.complex128 for W in coupling.factorization)
 
 
 def test_spin_spin_coupling_ladder_coefficients(any_backend):
@@ -1071,6 +1147,54 @@ def test_get_onsite_W_block():
     assert block.get_leg_co_domain('a') == w
     assert block.get_leg_co_domain('b') == w
     block.test_sanity()
+
+
+@pytest.mark.parametrize('overbraid', [True, False])
+@pytest.mark.parametrize('S', [0.5, 1])
+@pytest.mark.parametrize('conserve', ['None', 'Sz', 'parity'])
+def test_identity_and_onsite_W_blocks_are_real(conserve, S, overbraid, any_backend):
+    if isinstance(any_backend, backends.NoSymmetryBackend) and conserve != 'None':
+        pytest.skip('NoSymmetryBackend can not conserve a symmetry')
+    site = SpinSite(S=S, conserve=conserve, backend=any_backend)
+    coupling = couplings.spin_spin_coupling([site, site], Jz=1.0)
+    w = coupling.factorization[0].get_leg_co_domain('wR')
+    assert site.identity_tensor(w, overbraid=overbraid).dtype == Dtype.float64
+    assert site.get_onsite_W_block('Id', w, overbraid=overbraid).dtype == Dtype.float64
+    assert site.get_onsite_W_block('Sz', w, overbraid=overbraid).dtype == Dtype.float64
+    if conserve == 'None':
+        # Sy is the only operator with non-zero imaginary part
+        assert site.get_onsite_W_block('Sy', w, overbraid=overbraid).dtype == Dtype.complex128
+
+
+@pytest.mark.parametrize('overbraid', [True, False])
+def test_su2_coupling_and_identity_blocks_are_real(overbraid, block_backend):
+    backend = backends.get_backend('fusion_tree', block_backend=block_backend)
+    site = SpinSite(S=0.5, conserve='SU(2)', backend=backend, use_test_su2=True)
+    coupling = heisenberg_coupling([site, site])
+    assert all(W.dtype == Dtype.float64 for W in coupling.factorization)
+    w = coupling.factorization[0].get_leg_co_domain('wR')
+    assert site.identity_tensor(w, overbraid=overbraid).dtype == Dtype.float64
+    assert site.get_onsite_W_block('Id', w, overbraid=overbraid).dtype == Dtype.float64
+
+
+@pytest.mark.parametrize('conserve_S', ['Sz', 'None'])
+@pytest.mark.parametrize('conserve_N', ['N', 'parity'])
+def test_fermion_operators_and_hopping_are_real(conserve_N, conserve_S, block_backend):
+    backend = backends.get_backend('fusion_tree', block_backend=block_backend)
+    site = sites.SpinHalfFermionSite(conserve_N, conserve_S, backend=backend)
+    for name, op in site.onsite_operators.items():
+        assert op.dtype == (Dtype.complex128 if name in ['Sy', 'Sigmay'] else Dtype.float64), name
+    coupling = couplings.hopping([site, site])
+    assert all(W.dtype == Dtype.float64 for W in coupling.factorization)
+
+
+def test_anyon_couplings_keep_complex_dtype(block_backend):
+    # Symmetries with complex topological data do not allow real tensors.
+    backend = backends.get_backend('fusion_tree', block_backend=block_backend)
+    site = sites.FibonacciAnyonSite(backend=backend)
+    coupling = couplings.gold_coupling([site] * 2, J=1.0)
+    assert all(W.dtype == Dtype.complex128 for W in coupling.factorization)
+    assert all(op.dtype == Dtype.complex128 for op in site.onsite_operators.values())
 
 
 def test_stretch_with_identities():

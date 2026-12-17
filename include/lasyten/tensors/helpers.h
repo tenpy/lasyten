@@ -75,6 +75,23 @@ void _check_compatible_legs(std::vector<Space::Ptr> const& legs1,
   std::optional<std::map<std::string, std::string>> relabel1 = std::nullopt,
   std::optional<std::map<std::string, std::string>> relabel2 = std::nullopt);
 
+/// Choose the dtype of a dense block that is converted to a tensor without an explicit dtype.
+///
+/// For symmetries with complex topological data, a real block is promoted to complex128, the
+/// default dtype of their tensors. For all other symmetries, a complex block is demoted to real
+/// dtype if all its imaginary parts are exactly zero (e.g. ``Sx`` built together with the complex
+/// ``Sy``). There is no tolerance: a single non-zero imaginary part, no matter how small, keeps
+/// the block complex. The block is returned unchanged if the symmetry has no dense representation
+/// with real fusion tensors.
+///
+/// @param block Dense block.
+/// @param block_backend Backend that owns `block`.
+/// @param symmetry Symmetry of the tensor that the block will be converted to.
+/// @returns `block` itself, or a copy with the new dtype.
+[[nodiscard]] BlockBackend::BlockPtr _normalize_dense_block_dtype(BlockBackend::BlockPtr block,
+                                                                  BlockBackend& block_backend,
+                                                                  Symmetry const& symmetry);
+
 #if LASYTEN_HAS_PYTHON // Abelian / FusionTree backends are only built with Python
 /// Convert tensor from abelian backend to FT backend. Return the data.
 ///
